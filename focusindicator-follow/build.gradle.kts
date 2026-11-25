@@ -10,7 +10,7 @@ plugins {
 // JitPack 多模块坐标形如 com.github.learn-s-wood.FocusIndicator:focusindicator-follow:<tag>
 val libGroup = "com.github.learn-s-wood"
 val libArtifact = "focusindicator-follow"
-val libVersion = "1.2.0"
+val libVersion = "1.3.0"
 
 group = libGroup
 version = libVersion
