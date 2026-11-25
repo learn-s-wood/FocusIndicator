@@ -24,11 +24,13 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewParent
 import android.view.ViewTreeObserver
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.max
@@ -60,6 +62,16 @@ class FocusIndicatorLayout @JvmOverloads constructor(
     private val frontView = FocusIndicatorView(context)
     private val behindLayer = Layer(behindView)
     private val frontLayer = Layer(frontView)
+
+    /** 按 item 注册的样式覆盖。弱键：item 被回收后自动出表，不用手动清 */
+    private val behindItems = WeakHashMap<View, ItemLayer>()
+    private val frontItems = WeakHashMap<View, ItemLayer>()
+
+    /** 当前生效的样式快照（默认层与 item 覆盖合并后的结果），只在目标或配置变化时重算 */
+    private val activeBehindSpec = StyleSpec()
+    private val activeFrontSpec = StyleSpec()
+    private var styleTarget: View? = null
+    private var styleDirty = true
 
     /** 当前焦点项的外形（不含 padding），动画的实时值 */
     private val currentRect = RectF()
@@ -235,6 +247,52 @@ class FocusIndicatorLayout @JvmOverloads constructor(
     /** 顶层（item 之上）：描边、外发光等"不遮挡内容"的视觉放这里 */
     fun front(): Layer = frontLayer
 
+    /**
+     * 底层里某个 item 专属的样式覆盖。只覆盖显式设置过的属性，其余沿用 [behind] 的默认样式。
+     *
+     * ```kotlin
+     * container.behind().fill(accent).corner(px)                        // 默认
+     * container.behind(specialItem).fillGradient(colors, 90f)           // 只换这一项
+     * ```
+     *
+     * 命中规则：从当前焦点 View 往上找到最近一个被注册的祖先（含自身），所以给容器型 item
+     * （比如包着一行内容的卡片）注册，里面的子元素也能吃到。
+     */
+    fun behind(item: View): ItemLayer = itemLayer(behindItems, item, true)
+
+    /** 顶层里某个 item 专属的样式覆盖，命中规则同 [behind] */
+    fun front(item: View): ItemLayer = itemLayer(frontItems, item, false)
+
+    /**
+     * 移除某个 item 的两层覆盖，回到默认样式。
+     *
+     * 样式是跟着 View 走的：RecyclerView 复用到另一类条目上时，需要在这里清掉（或重新配置）。
+     */
+    fun releaseItemStyle(view: View?) {
+        view ?: return
+        // 两个 map 都要清，不能用 || 短路
+        val removedBehind = behindItems.remove(view) != null
+        val removedFront = frontItems.remove(view) != null
+        if (removedBehind || removedFront) {
+            invalidateActiveStyle()
+        }
+    }
+
+    private fun itemLayer(
+        map: MutableMap<View, ItemLayer>,
+        item: View,
+        isBehind: Boolean
+    ): ItemLayer {
+        val existing = map[item]
+        if (existing != null) {
+            return existing
+        }
+        val created = ItemLayer(isBehind, item)
+        map[item] = created
+        invalidateActiveStyle()
+        return created
+    }
+
     /** 关闭/开启自动跟随（手动模式下自行调用 [followTo]） */
     fun setAutoFollow(autoFollow: Boolean) {
         this.autoFollow = autoFollow
@@ -295,6 +353,135 @@ class FocusIndicatorLayout @JvmOverloads constructor(
             current = current.parent as? View
         }
         return false
+    }
+
+    /** 各方向是否允许焦点移出容器；索引同 [FOCUS_DIRECTIONS]，默认全放行 */
+    private val focusOutAllowed = BooleanArray(FOCUS_DIRECTIONS.size) { true }
+
+    /** 各方向移出时的强制目标，代码 [setFocusTarget] 与 XML `fiFocusTargetXxx` 共用 */
+    private val focusTargets = arrayOfNulls<View>(FOCUS_DIRECTIONS.size)
+
+    /** XML `fiFocusTargetXxx` 的 id；按键时才现查，避免页面重建后还指着旧实例 */
+    private val focusTargetIds = IntArray(FOCUS_DIRECTIONS.size) { View.NO_ID }
+
+    /*
+     * XML 属性只能在这里读：上面这几个方向数组必须先初始化完，所以不能放进构造里的那个 init。
+     */
+    init {
+        if (attrs != null) {
+            val typedArray = context.obtainStyledAttributes(attrs, R.styleable.FocusIndicatorLayout)
+            try {
+                for (i in FOCUS_DIRECTIONS.indices) {
+                    focusOutAllowed[i] = typedArray.getBoolean(OUT_ATTRS[i], true)
+                    focusTargetIds[i] = typedArray.getResourceId(TARGET_ATTRS[i], View.NO_ID)
+                }
+            } finally {
+                typedArray.recycle()
+            }
+        }
+    }
+
+    /**
+     * 设置某个方向的焦点是否允许移出本容器，默认都允许；XML 里对应 `fiFocusOutXxx`。
+     *
+     * 只在"容器内已经没有可聚焦目标"时生效：容器内部移动永远放行，
+     * 所以一行 tab 的左右切换不受影响，只有真要出去时才会被拦下。
+     *
+     * @param direction [View.FOCUS_UP] / [View.FOCUS_DOWN] / [View.FOCUS_LEFT] / [View.FOCUS_RIGHT]
+     */
+    fun setFocusOut(direction: Int, allow: Boolean): FocusIndicatorLayout {
+        val index = focusDirectionIndex(direction)
+        if (index >= 0) {
+            focusOutAllowed[index] = allow
+        }
+        return this
+    }
+
+    /**
+     * 设置某个方向焦点移出容器时强制落到的 View，传 null 清除；XML 里对应 `fiFocusTargetXxx`。
+     *
+     * 目标可以是一个可聚焦的 View，也可以是一个容器：容器自身接不了焦点时
+     * （比如 `focusable="false"` 的 RecyclerView），自动取它第一个可聚焦后代，
+     * 所以可以直接指向列表。目标不可见时不生效，退回 [setFocusOut] 的开关。
+     * 优先级是强制目标 > 方向锁死 > 交还系统。
+     */
+    fun setFocusTarget(direction: Int, target: View?): FocusIndicatorLayout {
+        val index = focusDirectionIndex(direction)
+        if (index >= 0) {
+            focusTargets[index] = target
+            focusTargetIds[index] = View.NO_ID
+        }
+        return this
+    }
+
+    /**
+     * 容器级焦点边界。
+     *
+     * 子 View（包括 RecyclerView 的 item）找不到下一个焦点时，会把 focusSearch 一路
+     * 冒泡到这里，所以"返回的 View 是否还在本容器内"就等于"这次按键是否要离开容器"：
+     * 在容器内原样放行，要出去时才查强制目标和方向开关。
+     *
+     * 不覆写这个方法时，搜索会继续冒泡到窗口做整树几何搜索，右向无候选时会落到右下方，
+     * 也就是"按右键莫名跑到下一行"的来源。
+     */
+    override fun focusSearch(focused: View?, direction: Int): View? {
+        val index = focusDirectionIndex(direction)
+        if (index < 0) {
+            return super.focusSearch(focused, direction)
+        }
+        val result = super.focusSearch(focused, direction)
+        if (result === this || (result != null && isSelfOrDescendant(result))) {
+            return result
+        }
+        configuredTarget(index)?.let { resolveTarget(it, focused) }?.let { return it }
+        if (!focusOutAllowed[index]) {
+            // 锁死：把当前焦点原样返回，系统再聚焦它等于原地不动
+            return focused ?: result
+        }
+        return result
+    }
+
+    /**
+     * 该方向配置的目标：代码设置的优先，其次是 XML 的 id 引用。
+     *
+     * id 每次现查不缓存——页面重建后同一个 id 已经是新实例，缓存会指向已销毁的 View。
+     */
+    private fun configuredTarget(index: Int): View? {
+        focusTargets[index]?.let { return it }
+        val id = focusTargetIds[index]
+        return if (id == View.NO_ID) null else rootView.findViewById<View>(id)
+    }
+
+    /**
+     * 把配置的目标解成真正能接焦点的 View。
+     *
+     * 目标常写成列表这类容器，而焦点其实在它的 item 上，容器自身往往不可聚焦，
+     * 所以自身接不了时取第一个可聚焦后代——就是“默认选中第一个 item”。
+     * 解不出来（不可见、子树里没有可聚焦项、正好是当前焦点）时返回 null，
+     * 让 [setFocusOut] 的开关接着管。
+     */
+    private fun resolveTarget(target: View, focused: View?): View? {
+        if (target === focused || !target.isShown) {
+            return null
+        }
+        return firstFocusable(target)?.takeIf { it !== focused }
+    }
+
+    /** 自身可聚焦就用自身，否则深度优先取第一个可聚焦后代；不可见的子树直接剪掉 */
+    private fun firstFocusable(view: View): View? {
+        if (!view.isShown) {
+            return null
+        }
+        if (view.isFocusable) {
+            return view
+        }
+        if (view !is ViewGroup) {
+            return null
+        }
+        for (i in 0 until view.childCount) {
+            firstFocusable(view.getChildAt(i))?.let { return it }
+        }
+        return null
     }
 
     /** [ancestor] 是否为 [view] 的祖先（不含相等） */
@@ -740,18 +927,65 @@ class FocusIndicatorLayout @JvmOverloads constructor(
 
     /** 把当前外形同步到两个绘制层 */
     private fun drawLayers() {
-        drawLayer(behindLayer, behindView)
-        drawLayer(frontLayer, frontView)
+        resolveActiveStyles()
+        drawLayer(behindLayer, behindView, activeBehindSpec)
+        drawLayer(frontLayer, frontView, activeFrontSpec)
     }
 
-    private fun drawLayer(layer: Layer, view: FocusIndicatorView) {
-        if (!layer.enabled) {
+    private fun drawLayer(layer: Layer, view: FocusIndicatorView, spec: StyleSpec) {
+        if (!layer.manualEnabled || !spec.drawable) {
             view.clear()
             return
         }
         layerRect.set(currentRect)
         layerRect.inset(-layer.paddingPx, -layer.paddingPx)
         view.update(layerRect, resolveCorner(layer))
+    }
+
+    /**
+     * 重算当前目标生效的两层样式。
+     *
+     * 只在目标变了或样式配置改了（[styleDirty]）时走一次：飞行动画里 [drawLayers] 每帧都调，
+     * 每帧重遍历祖先链 + 重设 Paint 会直接把脏区策略的收益吐回去。
+     *
+     * 合并顺序：默认层整体拷底，再用最近一个被注册的祖先覆盖，未注册则直接用默认层。
+     */
+    private fun resolveActiveStyles() {
+        val target = currentTarget
+        if (!styleDirty && target === styleTarget) {
+            return
+        }
+        styleDirty = false
+        styleTarget = target
+        activeBehindSpec.copyFrom(behindLayer.spec)
+        activeFrontSpec.copyFrom(frontLayer.spec)
+        if (target != null) {
+            findItemLayer(behindItems, target)?.mergeInto(activeBehindSpec)
+            findItemLayer(frontItems, target)?.mergeInto(activeFrontSpec)
+        }
+        behindView.applyStyle(activeBehindSpec)
+        frontView.applyStyle(activeFrontSpec)
+    }
+
+    /** 从 [target] 向上找最近一个注册过覆盖的 View，不含容器自身 */
+    private fun findItemLayer(map: Map<View, ItemLayer>, target: View): ItemLayer? {
+        var current: View? = target
+        while (current != null && current !== this) {
+            val hit = map[current]
+            if (hit != null) {
+                return hit
+            }
+            current = current.parent as? View
+        }
+        return null
+    }
+
+    /** 样式配置变了：下次绘制时重算，当前已显示的话立即刷新一帧 */
+    private fun invalidateActiveStyle() {
+        styleDirty = true
+        if (visible && !currentRect.isEmpty) {
+            drawLayers()
+        }
     }
 
     /**
@@ -1080,22 +1314,22 @@ class FocusIndicatorLayout @JvmOverloads constructor(
     }
 
     /**
-     * 单层视觉配置。链式调用，配置即刻生效。
+     * 单层视觉配置（默认样式）。链式调用，配置即刻生效。
+     *
+     * [behind] / [front] 拿到的就是它；只想让某一项不同时，用 [behind] / [front] 的 View 重载。
      */
     inner class Layer internal constructor(private val target: FocusIndicatorView) {
 
-        var enabled = false
+        /** 本层的默认样式；item 覆盖以它为底再合并 */
+        internal val spec = StyleSpec()
+
+        /** 手动开关，配合 [enable] */
+        internal var manualEnabled = true
             private set
 
-        private var hasFill = false
-        private var fillColor = Color.TRANSPARENT
-        private var hasStroke = false
-        private var strokeColor = Color.TRANSPARENT
-        private var strokeWidthPx = 0f
-        private var hasGlow = false
-        private var glowColor = Color.TRANSPARENT
-        private var glowWidthPx = 0f
-        private var glowLayers = DEFAULT_GLOW_LAYERS
+        /** 当前是否真的有可绘制内容 */
+        val enabled: Boolean
+            get() = manualEnabled && spec.drawable
 
         /** item 外扩距离(px)：正值表示指示器比 item 大一圈 */
         internal var paddingPx = 0f
@@ -1107,17 +1341,35 @@ class FocusIndicatorLayout @JvmOverloads constructor(
 
         /** 圆角实心底色。传 [Color.TRANSPARENT] 表示关闭 */
         fun fill(color: Int): Layer {
-            hasFill = Color.alpha(color) != 0
-            fillColor = color
+            spec.setFill(color)
+            applyStyle()
+            return this
+        }
+
+        /**
+         * 线性渐变填充，从第一个颜色渐变到最后一个。
+         *
+         * [angleDegrees] 为角度制：0° 从左到右，90° 从上到下，180° 从右到左。
+         * 颜色少于两个时退化成 [fill]。
+         */
+        @JvmOverloads
+        fun fillGradient(colors: IntArray, angleDegrees: Float = 0f): Layer {
+            spec.setFillGradient(colors, angleDegrees)
             applyStyle()
             return this
         }
 
         /** 描边。传 [Color.TRANSPARENT] 或 0 宽度表示关闭 */
         fun stroke(color: Int, widthPx: Float): Layer {
-            hasStroke = Color.alpha(color) != 0 && widthPx > 0
-            strokeColor = color
-            strokeWidthPx = widthPx
+            spec.setStroke(color, widthPx)
+            applyStyle()
+            return this
+        }
+
+        /** 线性渐变描边，角度语义同 [fillGradient] */
+        @JvmOverloads
+        fun strokeGradient(colors: IntArray, widthPx: Float, angleDegrees: Float = 0f): Layer {
+            spec.setStrokeGradient(colors, widthPx, angleDegrees)
             applyStyle()
             return this
         }
@@ -1131,10 +1383,7 @@ class FocusIndicatorLayout @JvmOverloads constructor(
          */
         @JvmOverloads
         fun glow(color: Int, widthPx: Float, layers: Int = DEFAULT_GLOW_LAYERS): Layer {
-            hasGlow = Color.alpha(color) != 0 && widthPx > 0
-            glowColor = color
-            glowWidthPx = widthPx
-            glowLayers = layers
+            spec.setGlow(color, widthPx, layers)
             applyStyle()
             return this
         }
@@ -1172,36 +1421,166 @@ class FocusIndicatorLayout @JvmOverloads constructor(
 
         /** 独立开关，可临时整体关闭某一层 */
         fun enable(enable: Boolean): Layer {
-            enabled = enable
+            manualEnabled = enable
             if (!enable) {
                 target.clear()
-            } else {
-                refresh()
             }
+            invalidateActiveStyle()
             return this
         }
 
         private fun applyStyle() {
-            enabled = hasFill || hasStroke || hasGlow
-            target.setStyle(
-                hasFill, fillColor,
-                hasStroke, strokeColor, strokeWidthPx,
-                hasGlow, glowColor, glowWidthPx, glowLayers
-            )
-            if (!enabled) {
-                target.clear()
-            }
+            invalidateActiveStyle()
         }
 
         /** 配置变化后立即按当前外形重绘 */
         private fun refresh() {
             if (visible && !currentRect.isEmpty) {
-                drawLayer(this, target)
+                drawLayers()
             }
         }
     }
 
+    /**
+     * 单个 item 的样式覆盖。只覆盖显式调用过的属性，其余沿用 [behind] / [front] 的默认样式。
+     *
+     * 焦点落到该 item（或其子树）时，容器先拷一份默认样式，再把这里设置过的字段盖上去，
+     * 所以 `behind(item).fillGradient(...)` 只换底色，默认的描边、发光照旧。
+     *
+     * 样式是跟着 View 走的：RecyclerView 复用到另一类条目上时需要重新配置或调 [remove]。
+     */
+    inner class ItemLayer internal constructor(
+        private val isBehind: Boolean,
+        scope: View
+    ) {
+
+        private val scopeRef = WeakReference(scope)
+
+        /** null 表示沿用默认样式 */
+        private var fillBrush: Brush? = null
+        private var strokeBrush: Brush? = null
+        private var strokeWidthPx = 0f
+        private var glowSet = false
+        private var glowColor = Color.TRANSPARENT
+        private var glowWidthPx = 0f
+        private var glowLayers = DEFAULT_GLOW_LAYERS
+
+        /** 圆角实心底色。传 [Color.TRANSPARENT] 表示这一项不画底色 */
+        fun fill(color: Int): ItemLayer {
+            fillBrush = Brush.Solid(color)
+            invalidateActiveStyle()
+            return this
+        }
+
+        /** 线性渐变填充，角度语义同 [Layer.fillGradient] */
+        @JvmOverloads
+        fun fillGradient(colors: IntArray, angleDegrees: Float = 0f): ItemLayer {
+            fillBrush = Brush.Gradient(colors.copyOf(), angleDegrees)
+            invalidateActiveStyle()
+            return this
+        }
+
+        /** 描边覆盖。宽度也一起盖，否则只换颜色而线宽不合适会显得突兀 */
+        fun stroke(color: Int, widthPx: Float): ItemLayer {
+            strokeBrush = Brush.Solid(color)
+            strokeWidthPx = widthPx
+            invalidateActiveStyle()
+            return this
+        }
+
+        /** 线性渐变描边，角度语义同 [Layer.fillGradient] */
+        @JvmOverloads
+        fun strokeGradient(colors: IntArray, widthPx: Float, angleDegrees: Float = 0f): ItemLayer {
+            strokeBrush = Brush.Gradient(colors.copyOf(), angleDegrees)
+            strokeWidthPx = widthPx
+            invalidateActiveStyle()
+            return this
+        }
+
+        /** 外发光覆盖（光晕是同心环堆叠出来的，只支持纯色） */
+        @JvmOverloads
+        fun glow(color: Int, widthPx: Float, layers: Int = DEFAULT_GLOW_LAYERS): ItemLayer {
+            glowSet = true
+            glowColor = color
+            glowWidthPx = widthPx
+            glowLayers = layers
+            invalidateActiveStyle()
+            return this
+        }
+
+        /** 清空所有覆盖，完全回到默认样式 */
+        fun reset(): ItemLayer {
+            fillBrush = null
+            strokeBrush = null
+            strokeWidthPx = 0f
+            glowSet = false
+            invalidateActiveStyle()
+            return this
+        }
+
+        /** 从容器上移除这条覆盖（等价于 [releaseItemStyle]） */
+        fun remove() {
+            val scope = scopeRef.get() ?: return
+            val map = if (isBehind) behindItems else frontItems
+            map.remove(scope)
+            invalidateActiveStyle()
+        }
+
+        /** 把显式设置过的字段盖到已拷好的默认样式上 */
+        internal fun mergeInto(spec: StyleSpec) {
+            when (val brush = fillBrush) {
+                is Brush.Solid -> spec.setFill(brush.color)
+                is Brush.Gradient -> spec.setFillGradient(brush.colors, brush.angle)
+                null -> Unit
+            }
+            when (val brush = strokeBrush) {
+                is Brush.Solid -> spec.setStroke(brush.color, strokeWidthPx)
+                is Brush.Gradient -> spec.setStrokeGradient(brush.colors, strokeWidthPx, brush.angle)
+                null -> Unit
+            }
+            if (glowSet) {
+                spec.setGlow(glowColor, glowWidthPx, glowLayers)
+            }
+        }
+    }
+
+    /** item 覆盖用的画刷：纯色或线性渐变 */
+    private sealed class Brush {
+        class Solid(val color: Int) : Brush()
+        class Gradient(val colors: IntArray, val angle: Float) : Brush()
+    }
+
     companion object {
+
+        /** [setFocusOut] / [setFocusTarget] 支持的方向，内部数组的索引与之对应 */
+        private val FOCUS_DIRECTIONS =
+            intArrayOf(View.FOCUS_UP, View.FOCUS_DOWN, View.FOCUS_LEFT, View.FOCUS_RIGHT)
+
+        /** XML `fiFocusOutXxx`，顺序与 [FOCUS_DIRECTIONS] 严格对应 */
+        private val OUT_ATTRS = intArrayOf(
+            R.styleable.FocusIndicatorLayout_fiFocusOutUp,
+            R.styleable.FocusIndicatorLayout_fiFocusOutDown,
+            R.styleable.FocusIndicatorLayout_fiFocusOutLeft,
+            R.styleable.FocusIndicatorLayout_fiFocusOutRight
+        )
+
+        /** XML `fiFocusTargetXxx`，顺序与 [FOCUS_DIRECTIONS] 严格对应 */
+        private val TARGET_ATTRS = intArrayOf(
+            R.styleable.FocusIndicatorLayout_fiFocusTargetUp,
+            R.styleable.FocusIndicatorLayout_fiFocusTargetDown,
+            R.styleable.FocusIndicatorLayout_fiFocusTargetLeft,
+            R.styleable.FocusIndicatorLayout_fiFocusTargetRight
+        )
+
+        /** 方向 → [FOCUS_DIRECTIONS] 下标；FOCUS_FORWARD 等其它方向返回 -1 走默认逻辑 */
+        private fun focusDirectionIndex(direction: Int): Int {
+            for (i in FOCUS_DIRECTIONS.indices) {
+                if (FOCUS_DIRECTIONS[i] == direction) {
+                    return i
+                }
+            }
+            return -1
+        }
 
         /**
          * 把子 View 的 tag 设为该字符串，就不显示本容器的统一飞框。

@@ -7,7 +7,7 @@
     2) 容器与所有祖先都要 clipChildren="false"，否则外扩的描边/光晕会被裁掉；
     3) item 只需要 focusable="true"，不需要任何焦点态背景或 selector。
 
-    尺寸按 720p 电视（1280x720 / density 213 ≈ 541dp 高）压缩，整页无需滚动即可完整显示。
+    尺寸按 720p 电视（1280x720 / density 213 ≈ 541dp 高）压缩；场景 6 加进来后整页超出一屏，靠外层 ScrollView 滚动。
 -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -407,6 +407,80 @@
                 android:clipToPadding="false"
                 android:focusable="false"
                 android:overScrollMode="never" />
+        </io.github.learnswood.focusindicator.FocusIndicatorLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/demo_label_item_style"
+            android:textColor="@color/demo_text_secondary"
+            android:textSize="11sp" />
+
+        <!-- 场景 6：同一容器内按 item 定制焦点样式，最后一项换成金色渐变 -->
+        <io.github.learnswood.focusindicator.FocusIndicatorLayout
+            android:id="@+id/fiGradient"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/gradient1"
+                    android:background="@drawable/bg_item_bounds"
+                    android:layout_width="80dp"
+                    android:layout_height="36dp"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="@string/tab_demo_movie"
+                    android:textColor="@color/demo_text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/gradient2"
+                    android:background="@drawable/bg_item_bounds"
+                    android:layout_width="80dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="@string/tab_demo_series"
+                    android:textColor="@color/demo_text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/gradient3"
+                    android:background="@drawable/bg_item_bounds"
+                    android:layout_width="80dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="@string/tab_demo_kids"
+                    android:textColor="@color/demo_text_primary"
+                    android:textSize="13sp" />
+
+                <!-- 只有这一项被 behind(item) 覆盖成金色渐变，前三个仍用容器默认的橙色 -->
+                <TextView
+                    android:id="@+id/gradientSpecial"
+                    android:background="@drawable/bg_item_bounds"
+                    android:layout_width="80dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="@string/tab_vip"
+                    android:textColor="@color/demo_text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </io.github.learnswood.focusindicator.FocusIndicatorLayout>
 
         <TextView

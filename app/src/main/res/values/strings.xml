@@ -10,6 +10,7 @@
     <string name="demo_label_combo">3. 底色 + 描边组合：底色贴住 item、描边外扩 8dp，两层各自动画、同步变形</string>
     <string name="demo_label_scale">4. 焦点放大 + 飞框贴合：item 放大 1.2 倍，框应始终贴住放大后的边缘</string>
     <string name="demo_label_grid">5. 列表/网格：RecyclerView 中的 item，滚动后焦点依然被正确跟踪（未设圆角，自动跟随卡片背景）</string>
+    <string name="demo_label_item_style">6. 按 item 定制焦点样式：容器默认橙色色块，最后一个 item 关掉底色、只用 behind(item) 换成金色渐变描边，没设置的属性继续沿用默认层</string>
 
     <string name="tab_recommend">推荐</string>
     <string name="tab_animation">动画</string>
@@ -33,6 +34,8 @@
     <string name="scale_five">放大五</string>
 
     <string name="demo_entry_tab_grid">Tab + 网格 →</string>
+
+    <string name="tab_vip">会员</string>
 
     <string name="tab_demo_title">Tab 切换 + 网格 / 横向列表</string>
     <string name="tab_demo_desc">tab 数量超出屏宽，左右移动到边会跟着滚动，焦点项始终在中间；焦点在 tab 上时是橙色色块，移进下方列表后色块淡出，改成红字记住当前页。列表也一样，焦点换一个就把选中项滚到中间，第一行再往上回到当前 tab。</string>

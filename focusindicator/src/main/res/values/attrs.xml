@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+    FocusIndicatorLayout：容器级焦点边界。
+        fiFocusOutXxx：对应方向是否允许焦点移出容器，默认 true；
+        fiFocusTargetXxx：对应方向移出时的强制目标（@id 引用，可以指向容器外的任意组件），
+        目标可见且解得出来时优先生效，解不出来才回落到 fiFocusOutXxx。
+        四个方向独立配置；代码侧的 setFocusOut / setFocusTarget 会覆盖 XML。
+    -->
+    <declare-styleable name="FocusIndicatorLayout">
+        <attr name="fiFocusOutUp" format="boolean" />
+        <attr name="fiFocusOutDown" format="boolean" />
+        <attr name="fiFocusOutLeft" format="boolean" />
+        <attr name="fiFocusOutRight" format="boolean" />
+        <attr name="fiFocusTargetUp" format="reference" />
+        <attr name="fiFocusTargetDown" format="reference" />
+        <attr name="fiFocusTargetLeft" format="reference" />
+        <attr name="fiFocusTargetRight" format="reference" />
+    </declare-styleable>
+</resources>

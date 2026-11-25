@@ -6,6 +6,23 @@
 implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 ```
 
+## 1.3.0 — 2026-11-25
+
+### 新增
+
+- 按 item 覆盖焦点样式：`behind(view)` / `front(view)` 返回该 item 的 `ItemLayer`，只覆盖显式调用过的属性，其余沿用该层默认配置。支持 `fill` / `fillGradient` / `stroke` / `strokeGradient` / `glow`。
+- 两层都支持线性渐变：`fillGradient(colors, angle)` / `strokeGradient(colors, width, angle)`，角度 0° 从左到右、90° 从上到下。渐变端点跟随每一帧的外形，飞行动画期间不额外分配。
+- `releaseItemStyle(view)` 移除某个 item 的全部覆盖；`ItemLayer.reset()` 只清空覆盖、保留注册，方便同一实例换一套配置。
+- 容器级焦点边界：`setFocusOut(direction, allow)` 控制各方向是否允许焦点移出，`setFocusTarget(direction, view)` 指定移出时的强制目标。只在容器内无处可去时生效，内部移动照常。解决“最后一个 item 按方向键跑到下一行”这类问题。目标也可以直接指向列表这类容器，容器自身接不了焦点时落到它第一个可聚焦 item。
+- 两个开关都能写在布局 XML 里：`app:fiFocusOutRight="false"`、`app:fiFocusTargetDown="@id/xxx"`，四个方向各一套，代码调用优先于 XML。
+
+### 升级说明
+
+- 原有调用不用改；`setFocusOut` / `setFocusTarget` 不调用时行为与之前一致。
+- per-item 覆盖只作用于视觉（填充 / 描边 / 外发光）。外扩 `padding` 和圆角仍是层级参数，由 `behind()` / `front()` 决定，不支持按 item 覆盖。
+- 覆盖跟着 View 走：`RecyclerView` 复用同一个 View 展示不同条目时，需要重新配置或调 `releaseItemStyle(view)`。
+- 想关掉某一项对某个 item 的视觉，用 `fill(Color.TRANSPARENT)` / `stroke(Color.TRANSPARENT, w)` 置空，不需要额外开关。
+
 ## 1.2.0 — 2026-11-20
 
 ### 新增

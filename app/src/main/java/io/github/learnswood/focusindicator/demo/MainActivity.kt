@@ -16,7 +16,7 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.learnswood.focusindicator.FocusIndicatorLayout
 
 /**
- * 焦点飞框 Demo 页：底色滑动、描边变形、双层组合、焦点放大贴合、RecyclerView 网格五场景。
+ * 焦点飞框 Demo 页：底色滑动、描边变形、双层组合、焦点放大贴合、RecyclerView 网格、按 item 定制样式六场景。
  * 各场景验证点见对应 setup 方法注释与 README 预览。
  */
 class MainActivity : Activity() {
@@ -37,6 +37,7 @@ class MainActivity : Activity() {
         setupComboDemo()
         setupScaleDemo()
         setupGridDemo()
+        setupItemStyleDemo()
 
         findViewById<View>(R.id.btnTabGridDemo).setOnClickListener {
             startActivity(Intent(this, TabGridActivity::class.java))
@@ -70,6 +71,10 @@ class MainActivity : Activity() {
             .padding(0f)
         // 顶层没有配置任何样式，保持关闭状态：纯色块效果
         container.front().enable(false)
+
+        // 验证容器级方向锁：不锁的话最后一个 tab（豁免项）按右键会冒泡到窗口做几何搜索，
+        // 落到下一行的场景 2。锁死后右键原地不动
+        container.setFocusOut(View.FOCUS_RIGHT, false)
 
         // 豁免项的焦点态由 item 自己画，这里给它也加上过渡：飞框淡出的同一段时间里
         // 色块渐亮，两边的节奏才连得上。不用 selector 的原因见 bg_tab_own_focus.xml
@@ -162,6 +167,29 @@ class MainActivity : Activity() {
         grid.adapter = GridAdapter(List(GRID_ITEM_COUNT) { position -> "卡片 ${position + 1}" })
     }
 
+    /**
+     * 场景 6：同一个容器里按 item 定制焦点样式。
+     *
+     * 容器默认是主色实心块，末尾的“会员”换成金色渐变描边（默认底色一并关掉）；
+     * 圆角、外扩这些没在 item 层写，继续沿用默认层。
+     *
+     * 对应 CSS：linear-gradient(to right, #e7ad29 0%, #ffdb8d 100%)
+     */
+    private fun setupItemStyleDemo() {
+        val container = findViewById<FocusIndicatorLayout>(R.id.fiGradient)
+        container.setGroup(focusGroup)
+        container.behind()
+            .fill(COLOR_ACCENT)
+            .corner(dp(18))
+            .padding(0f)
+        container.front().enable(false)
+
+        val special = findViewById<View>(R.id.gradientSpecial)
+        container.behind(special)
+            .fill(Color.TRANSPARENT)
+            .strokeGradient(GRADIENT_GOLD, dp(3))
+    }
+
     private fun dp(value: Int): Float = value * resources.displayMetrics.density
 
     private companion object {
@@ -186,5 +214,8 @@ class MainActivity : Activity() {
         /** 场景 5：网格列数与 item 数量（三行） */
         const val GRID_SPAN_COUNT = 4
         const val GRID_ITEM_COUNT = 12
+
+        /** 场景 6：linear-gradient(to right, #e7ad29 0%, #ffdb8d 100%)，角度默认 0° 即从左到右 */
+        private val GRADIENT_GOLD = intArrayOf(0xFFE7AD29.toInt(), 0xFFFFDB8D.toInt())
     }
 }

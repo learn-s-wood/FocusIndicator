@@ -7,14 +7,20 @@ package io.github.learnswood.focusindicator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.sin
 
 /**
  * 单层焦点指示器：只画一个圆角矩形，不参与焦点与布局。
@@ -58,6 +64,22 @@ class FocusIndicatorView @JvmOverloads constructor(
     private var fillBaseAlpha = 0
     private var strokeBaseAlpha = 0
 
+    /**
+     * 渐变：在单位空间建一个从 (0,0) 到 (1,0) 的横向 Shader，每帧只改 localMatrix。
+     * 飞行动画期间外形每帧都在变，直接 new LinearGradient 的话每帧要分配两次，
+     * 而 setLocalMatrix 是原地写，正好把"端点跟随矩形"这件事挪出分配路径。
+     */
+    private var fillShader: LinearGradient? = null
+    private var fillAngle = 0f
+    private val fillMatrix = Matrix()
+
+    private var strokeShader: LinearGradient? = null
+    private var strokeAngle = 0f
+    private val strokeMatrix = Matrix()
+
+    /** [setStyle] 的入参快照，避免每次调用都新建对象 */
+    private val legacySpec = StyleSpec()
+
     /** 内容整体透明度（0~1），由容器在显示/隐藏时驱动 */
     private var contentAlpha = 1f
 
@@ -74,10 +96,10 @@ class FocusIndicatorView @JvmOverloads constructor(
     }
 
     /**
-     * 更新绘制样式。仅在配置变化时调用，动画过程中不调用。
+     * 更新绘制样式（纯色版）。仅在配置变化时调用，动画过程中不调用。
      *
      * `glowLayers` 带默认值：1.0.0 里按 8 个参数调用本方法的代码不会断（Java 侧靠
-     * [JvmOverloads] 生成 8 参重载）。
+     * [JvmOverloads] 生成 8 参重载）。带渐变的样式走内部重载 [applyStyle]。
      */
     @JvmOverloads
     fun setStyle(
@@ -91,27 +113,67 @@ class FocusIndicatorView @JvmOverloads constructor(
         glowWidthPx: Float,
         glowLayers: Int = FocusIndicatorLayout.DEFAULT_GLOW_LAYERS
     ) {
-        drawFill = hasFill
-        drawStroke = hasStroke
-        strokeWidth = strokeWidthPx
-        drawGlow = hasGlow
-        glowWidth = glowWidthPx
-        glowBaseAlpha = Color.alpha(glowColor)
-        this.glowLayers = glowLayers.coerceAtLeast(1)
+        legacySpec.setFill(if (hasFill) fillColor else Color.TRANSPARENT)
+        legacySpec.setStroke(if (hasStroke) strokeColor else Color.TRANSPARENT, strokeWidthPx)
+        legacySpec.setGlow(if (hasGlow) glowColor else Color.TRANSPARENT, glowWidthPx, glowLayers)
+        applyStyle(legacySpec)
+    }
+
+    /**
+     * 按样式快照重设绘制状态。只在样式真的变化时调用（容器侧做好了缓存），
+     * 动画过程中每帧只走 [update]。
+     */
+    internal fun applyStyle(spec: StyleSpec) {
+        drawFill = spec.hasFill
+        drawStroke = spec.hasStroke
+        strokeWidth = spec.strokeWidthPx
+        drawGlow = spec.hasGlow
+        glowWidth = spec.glowWidthPx
+        glowBaseAlpha = Color.alpha(spec.glowColor)
+        glowLayers = spec.glowLayers.coerceAtLeast(1)
         // 总厚度沿用 2×width：width 参数的语义保持不变；环宽只在这里算一次
-        glowTotal = glowWidthPx * 2f
-        glowBand = glowTotal / this.glowLayers
+        glowTotal = glowWidth * 2f
+        glowBand = glowTotal / glowLayers
 
-        fillBaseAlpha = Color.alpha(fillColor)
-        strokeBaseAlpha = Color.alpha(strokeColor)
+        applyFillPaint(spec)
+        applyStrokePaint(spec)
 
-        fillPaint.color = fillColor
-        strokePaint.color = strokeColor
-        strokePaint.strokeWidth = strokeWidthPx
-        glowPaint.color = glowColor
+        glowPaint.color = spec.glowColor
         glowPaint.strokeWidth = glowBand
 
         invalidate()
+    }
+
+    private fun applyFillPaint(spec: StyleSpec) {
+        val colors = spec.fillColors
+        if (colors == null) {
+            fillShader = null
+            fillPaint.shader = null
+            fillBaseAlpha = Color.alpha(spec.fillColor)
+            fillPaint.color = spec.fillColor
+        } else {
+            // 渐变色自带 alpha，整体透明度统一交给 Paint.alpha 调制
+            fillBaseAlpha = 255
+            fillAngle = spec.fillAngle
+            fillShader = LinearGradient(0f, 0f, 1f, 0f, colors, null, Shader.TileMode.CLAMP)
+            fillPaint.shader = fillShader
+        }
+    }
+
+    private fun applyStrokePaint(spec: StyleSpec) {
+        val colors = spec.strokeColors
+        if (colors == null) {
+            strokeShader = null
+            strokePaint.shader = null
+            strokeBaseAlpha = Color.alpha(spec.strokeColor)
+            strokePaint.color = spec.strokeColor
+        } else {
+            strokeBaseAlpha = 255
+            strokeAngle = spec.strokeAngle
+            strokeShader = LinearGradient(0f, 0f, 1f, 0f, colors, null, Shader.TileMode.CLAMP)
+            strokePaint.shader = strokeShader
+        }
+        strokePaint.strokeWidth = spec.strokeWidthPx
     }
 
     /**
@@ -249,11 +311,13 @@ class FocusIndicatorView @JvmOverloads constructor(
 
         if (drawFill) {
             fillPaint.alpha = (fillBaseAlpha * contentAlpha).toInt()
+            fillShader?.let { updateShaderMatrix(it, fillMatrix, rect, fillAngle) }
             canvas.drawRoundRect(rect, cornerRadius, cornerRadius, fillPaint)
         }
 
         if (drawStroke && strokeWidth > 0) {
             strokePaint.alpha = (strokeBaseAlpha * contentAlpha).toInt()
+            strokeShader?.let { updateShaderMatrix(it, strokeMatrix, rect, strokeAngle) }
             // 描边向内收缩半个线宽，避免一半线宽画到矩形外面被裁掉
             val half = strokeWidth / 2f
             tmpRect.set(rect)
@@ -261,6 +325,34 @@ class FocusIndicatorView @JvmOverloads constructor(
             val r = maxOf(0f, cornerRadius - half)
             canvas.drawRoundRect(tmpRect, r, r, strokePaint)
         }
+    }
+
+    /**
+     * 把单位空间的横向渐变（t: 0→1 沿 x 轴）铺到 [target] 上、沿 [angleDegrees] 方向刚好盖满。
+     *
+     * 映射关系：`T(起点) ∘ R(角度) ∘ S(投影长)`，于是 shader 的 t=0 / t=1 分别落在
+     * 矩形中心沿反/正方向离开 `投影长/2` 的位置。投影长取两轴投影之和，
+     * 保证斜向渐变也能覆盖到对角顶点。
+     */
+    private fun updateShaderMatrix(
+        shader: Shader,
+        matrix: Matrix,
+        target: RectF,
+        angleDegrees: Float
+    ) {
+        val radians = Math.toRadians(angleDegrees.toDouble())
+        val dx = cos(radians).toFloat()
+        val dy = sin(radians).toFloat()
+        val length = abs(target.width() * dx) + abs(target.height() * dy)
+        if (length <= 0f) {
+            return
+        }
+        val startX = target.centerX() - length * 0.5f * dx
+        val startY = target.centerY() - length * 0.5f * dy
+        matrix.setScale(length, length)
+        matrix.postRotate(angleDegrees)
+        matrix.postTranslate(startX, startY)
+        shader.setLocalMatrix(matrix)
     }
 
     private companion object {

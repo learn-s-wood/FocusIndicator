@@ -13,6 +13,7 @@ Android TV / 机顶盒的焦点飞框库。焦点指示器从 item 里剥出来�
 - 三种视觉可组合。圆角实心底色、描边、外发光，两层独立配置、同步动画；显示与隐藏走淡入淡出（默认 180 / 140ms）。
 - 跨容器接力。同页多个容器绑同一个 `Group`，上下换行时飞框从上一行飞过来。
 - 业务零侵入。item 只需 `focusable="true"`。自带焦点样式的 item 可用 `tag="fi:ignore"` 豁免，不配 `corner()` 时圆角自动跟随 item。
+- 按 item 定制视觉。同一个容器里可以给个别 item 换底色、描边或渐变，飞框照样连续飞行；没设置过的属性沿用默认层。
 
 ## 效果预览
 
@@ -44,7 +45,7 @@ Android TV / 机顶盒的焦点飞框库。焦点指示器从 item 里剥出来�
 FocusIndicator/
 ├── focusindicator/               # 功能库（零依赖）
 ├── focusindicator-follow/        # 可选伴生库：滚动列表跟随编排
-├── app/                          # Demo：五个场景 + Tab 页
+├── app/                          # Demo：六个场景 + Tab 页
 └── docs/                         # 预览图与 GIF
 ```
 
@@ -320,6 +321,78 @@ GravityAligner.bottom(32)    // 纵向居下
 
 别的对齐策略（自定义列表）实现 `ListAligner` 即可接入。Demo 的 Tab 页是活样例。
 
+### 9. 按 item 定制焦点样式（可选）
+
+容器一套默认样式之外，单个 item 可以换一套视觉，比如“会员”条目用金色渐变：
+
+```kotlin
+val vip = findViewById<View>(R.id.itemVip)
+
+// 只换底色，描边和外发光沿用 behind() 上的默认配置
+container.behind(vip).fillGradient(intArrayOf(0xFFE7AD29.toInt(), 0xFFFFDB8D.toInt()))
+
+// 关掉默认底色，只留金色渐变描边
+container.behind(vip)
+    .fill(Color.TRANSPARENT)
+    .strokeGradient(goldColors, dp(3))
+```
+
+规则只有一条：**没调用过的方法沿用该层默认值**。渐变角度 0° 从左到右、90° 从上到下；端点跟着每一帧的外形走，飞行途中不会拉伸失真。
+
+样式在起飞那一刻切到新的一套——飞行轨迹连续，颜色是瞬时换的。要颜色本身也渐变过渡，得两层叠加交叉淡化，目前不做。
+
+和[豁免](#4-让某个-item-不显示统一飞框可选)的分界：豁免是让容器对这一项完全不画，item 自己出焦点态；这里是容器继续画，只把样式换成这个 item 专用的，连续飞行、接力、淡入淡出都保留。
+
+`padding` 和圆角不参与覆盖。它们是整层的绘制参数，仍由 `behind()` / `front()` 决定。
+
+覆盖跟着 View 走。`RecyclerView` 把同一个 View 复用到不同条目时：
+
+```kotlin
+container.behind(vip).reset()      // 清空覆盖，注册保留，可以接着配新的一套
+container.releaseItemStyle(vip)    // 连注册一起移除
+```
+
+### 10. 控制焦点移出容器（可选）
+
+容器内找不到下一个焦点时，搜索会继续往上冒泡到窗口，由系统在整个页面做几何搜索。结果是：一行最后一个 item 按右键，可能落到下一行——右向没有候选时，搜索会把右下方最近的 View 当成“右边”。
+
+容器上给了两个开关：
+
+```kotlin
+// 最后一个 item 按右键停住，不放行
+container.setFocusOut(View.FOCUS_RIGHT, false)
+
+// 移出时强制落到指定 View（比如下方的操作栏）
+container.setFocusTarget(View.FOCUS_DOWN, actionBar)
+
+// 四个方向可以单独配，也可以同时用
+container.setFocusOut(View.FOCUS_UP, false)
+```
+
+同样可以写在布局里，八个属性一一对应 [`fiFocusOutUp/Down/Left/Right`、`fiFocusTargetUp/Down/Left/Right`]：
+
+```xml
+<io.github.learnswood.focusindicator.FocusIndicatorLayout
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/fiTabs"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    app:fiFocusOutRight="false"
+    app:fiFocusTargetDown="@id/actionBar" />
+```
+
+代码调用优先于 XML；`setFocusTarget(direction, null)` 会把 XML 里那一项也一起清掉。目标 id 在按键时才从根视图解析，页面重建后不会指着旧实例。
+
+优先级是**强制目标 > 方向锁死 > 交还系统**。只有“容器内已经无处可去”时才生效：容器内部的移动（tab 之间、网格的行列之间、tab 跳到下面的列表）原样放行，不会被切断。
+
+**这套开关只覆盖祖先滚动容器没有接管的方向。** `ScrollView` 在 `dispatchKeyEvent` 里先让子视图处理，子视图不消费就自己接管上下键：它用 `FocusFinder` 在整个 ScrollView 里算出下方目标，直接 `requestFocus`，全程不经过 `focusSearch`。所以包在 `ScrollView` 里的容器，上下两个开关不生效（`HorizontalScrollView` 同理接管左右）。此时上下键本来也是“滚到下一个区块”，通常正是想要的效果；确实要拦，只能在页面层拦 `dispatchKeyEvent`。
+
+三个需要注意的地方：
+
+1. 目标可以直接指向容器：自身接不了焦点时（比如 `focusable="false"` 的 RecyclerView），自动取它第一个可聚焦后代，等于“默认选中第一个 item”；目标整体不可见时才退回方向锁死/放行。
+2. 能横滚的列表，“锁死”会先触发一次滚动兜底再被拦下，可能有轻微回弹；网格的右向没有可滚内容，不受影响。
+3. 强制目标如果落在另一个 `FocusIndicatorLayout` 里，想让飞框跟过去，两边要绑同一个 `Group`，否则是旧框淡出、新框淡入。
+
 ## API
 
 ### FocusIndicatorLayout
@@ -328,12 +401,17 @@ GravityAligner.bottom(32)    // 纵向居下
 | --- | --- |
 | `behind()` | 底层视觉（在 item 之下）：圆角实心底色等会遮挡内容的视觉只能放这层 |
 | `front()` | 顶层视觉（在 item 之上）：描边、外发光等不遮挡内容的视觉放这层 |
+| `behind(view)` | 该 item 专用的底层样式覆盖，返回 `ItemLayer`，只覆盖显式设置过的属性 |
+| `front(view)` | 该 item 专用的顶层样式覆盖，返回 `ItemLayer` |
+| `releaseItemStyle(view)` | 移除某个 item 的全部样式覆盖 |
 | `setGroup(group)` | 绑定跨容器接力组，同页多个容器共用一个 `Group` 即可跨行飞行 |
 | `setDuration(ms)` | 飞框动画时长，默认 220ms |
 | `setFadeDuration(fadeInMs, fadeOutMs)` | 显示/隐藏的淡入淡出时长，默认 180 / 140ms，传 `0` 关闭（可单独关一侧），详见 [第 5 节](#5-淡入淡出可选) |
 | `ignoreFocus(view)` | 让某个子 View（及其子树）不显示统一飞框 |
 | `unignoreFocus(view)` | 取消豁免 |
 | `isFocusIgnored(view)` | 查询该 View 是否被豁免（含 `TAG_IGNORE` tag 方式） |
+| `setFocusOut(direction, allow)` | 某个方向的焦点是否允许移出容器，默认允许，详见 [第 10 节](#10-控制焦点移出容器可选) |
+| `setFocusTarget(direction, target)` | 某个方向移出时的强制目标，传 `null` 清除 |
 | `setAutoFollow(boolean)` | 关闭自动跟随，改为自行调用 `followTo()` / `snapTo()` |
 | `setTrackTargetLayout(boolean)` | 是否逐帧重采目标外形，默认 `true`；item 焦点态不改尺寸时可关掉省测量 |
 | `followTo(view)` | 飞到指定 View，走完整动画；起点优先接力组，其次上次位置 |
@@ -346,7 +424,9 @@ GravityAligner.bottom(32)    // 纵向居下
 | 方法 | 说明 |
 | --- | --- |
 | `fill(color)` | 圆角实心底色，传 `Color.TRANSPARENT` 关闭 |
+| `fillGradient(colors, angle = 0f)` | 线性渐变填充，颜色数组长度 ≥ 2；角度语义同第 9 节 |
 | `stroke(color, widthPx)` | 描边，颜色 alpha 为 0 或宽度为 0 即关闭 |
+| `strokeGradient(colors, widthPx, angle = 0f)` | 线性渐变描边 |
 | `glow(color, widthPx, layers = 6)` | 外发光，用同心环近似径向衰减；`layers` 是环数，越多越平滑也越吃 GPU |
 | `padding(px)` | 相对 item 的外扩距离，默认 `0`；描边内侧与 item 的空隙 = `padding - 描边宽度`，负值表示内缩 |
 | `corner(px)` | 圆角半径；不调用时自动跟随目标 View 的圆角，传负值恢复自动 |
@@ -354,6 +434,20 @@ GravityAligner.bottom(32)    // 纵向居下
 | `enable(boolean)` | 整体开关某一层 |
 
 所有尺寸单位都是 px。设计稿是 dp 的话自己换算，Demo 里的 `dp()` 就是 `value * density`。
+
+### ItemLayer（`behind(view)` / `front(view)` 返回，可链式调用）
+
+只覆盖调用过的方法，其余沿用对应 `Layer` 的配置。
+
+| 方法 | 说明 |
+| --- | --- |
+| `fill(color)` | 覆盖底色，传 `Color.TRANSPARENT` 表示这一项不画底色 |
+| `fillGradient(colors, angle = 0f)` | 覆盖成线性渐变底色 |
+| `stroke(color, widthPx)` | 覆盖描边，宽度也一起覆盖 |
+| `strokeGradient(colors, widthPx, angle = 0f)` | 覆盖成线性渐变描边 |
+| `glow(color, widthPx, layers = 6)` | 覆盖外发光 |
+| `reset()` | 清空全部覆盖，回到该层默认样式 |
+| `remove()` | 从容器移除这条覆盖，等价于 `releaseItemStyle(view)` |
 
 ### FocusIndicatorView
 
@@ -388,7 +482,7 @@ view.clear()                                              // 收起
 
 ## Demo
 
-`app` 模块有五个场景（效果见上方预览），另有 Tab + 网格 / 横向列表页（主页入口按钮），装到电视 / 盒子 / 模拟器上用遥控器操作：
+`app` 模块有六个场景（效果见上方预览），另有 Tab + 网格 / 横向列表页（主页入口按钮），装到电视 / 盒子 / 模拟器上用遥控器操作：
 
 ```bash
 ./gradlew :app:installDebug
@@ -404,7 +498,7 @@ view.clear()                                              // 收起
 
 ## 版本记录
 
-最新版本：`1.2.0`。变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+最新版本：`1.3.0`。变更历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## License
 
