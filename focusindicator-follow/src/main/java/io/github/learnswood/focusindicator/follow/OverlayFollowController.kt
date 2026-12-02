@@ -157,6 +157,11 @@ class OverlayFollowController(
     private fun followTo(newFocus: View) {
         val layers = chainOf(newFocus)
         if (layers.isEmpty()) {
+            // 接管后 overlay 的自动跟随是关着的：焦点落在受控列表之外（顶栏按钮、tab 条等）
+            // 时要按默认跟随画，否则框会停在上一处不动。
+            // 焦点在没登记的 RecyclerView 里也走这里：那条列表不参与滚动跟随，
+            // 框按普通跟随走，滚动中的位移由 overlay 自己的逐帧贴合兜住
+            overlay.followTo(newFocus)
             return
         }
         val shift = shiftOf(layers)

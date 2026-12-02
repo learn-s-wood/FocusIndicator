@@ -35,7 +35,7 @@ import io.github.learnswood.focusindicator.FocusIndicatorOverlay
  * 前提是 overlay 已在列表首次上屏之前 attach 好；外扩的描边要越出列表边界时
  * 记得给列表开 `clipChildren="false"`，否则会被它自己裁掉
  */
-class FollowRecyclerView @JvmOverloads constructor(
+open class FollowRecyclerView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
