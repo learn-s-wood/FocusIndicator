@@ -6,4 +6,13 @@
         <item name="android:windowBackground">@color/demo_background</item>
     </style>
 
+    <!-- Overlay 示例的网格格：只放外观，尺寸权重写在布局里 -->
+    <style name="OverlayDemoGridItem">
+        <item name="android:background">@drawable/bg_overlay_card</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/demo_text_primary</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
 </resources>

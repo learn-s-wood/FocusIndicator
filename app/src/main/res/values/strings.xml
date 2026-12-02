@@ -54,4 +54,31 @@
     <string name="tab_demo_travel">旅游</string>
     <string name="tab_demo_food">美食</string>
     <string name="tab_demo_tech">科技</string>
+
+    <string name="demo_entry_overlay">Overlay 全局框 →</string>
+
+    <string name="demo_entry_overlay_list">Overlay + 列表 →</string>
+
+    <string name="overlay_list_title">全局焦点框 + 滚动跟随</string>
+    <string name="overlay_list_desc">整页飞框接管 RecyclerView：焦点换格时框飞向安置落点，列表同时滚，观感焦点不动；列表停稳后核对落点，必要时补一次滚动。框画在内容层，能越出列表边界。</string>
+
+    <string name="overlay_demo_title">全局焦点框 Overlay</string>
+    <string name="overlay_demo_desc">整页只有一套框，绘制层挂在页面根上而不是各区域里。三块区域都开了 clipChildren=true、容器高度就等于 item 高度，外扩的那一圈还能完整画出来才算通过；样式按 tag 就近取。</string>
+
+    <string name="overlay_label_tabs">1. tag=fi:style=tab：橙色色块垫在 item 下面，圆角跟随 tab 背景</string>
+    <string name="overlay_label_cards">2. tag=fi:style=card：白色描边外扩 4dp；中间一张自己改 tag 换样式，最后一张带 fi:ignore 只看不画</string>
+    <string name="overlay_label_grid">3. 整块没写 style tag：回落到 defaultStyle()，绿色色块 + 描边</string>
+
+    <string name="overlay_card_inherit">继承 card</string>
+    <string name="overlay_card_override">自改 tag</string>
+    <string name="overlay_card_ignored">豁免</string>
+
+    <string name="overlay_grid_01">01</string>
+    <string name="overlay_grid_02">02</string>
+    <string name="overlay_grid_03">03</string>
+    <string name="overlay_grid_04">04</string>
+    <string name="overlay_grid_05">05</string>
+    <string name="overlay_grid_06">06</string>
+    <string name="overlay_grid_07">07</string>
+    <string name="overlay_grid_08">08</string>
 </resources>

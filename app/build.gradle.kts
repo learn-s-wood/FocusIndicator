@@ -39,4 +39,6 @@ dependencies {
     implementation(project(":focusindicator-follow"))
     // 仅用于演示 tab 内容按 Fragment 拆分；1.3.6 的 minSdk 为 14，不与 minSdk 17 冲突
     implementation("androidx.fragment:fragment-ktx:1.3.6")
+    // 演示代码用到 ContextCompat；显式声明，不靠 fragment-ktx 的传递依赖
+    implementation("androidx.core:core:1.5.0")
 }

@@ -15,6 +15,7 @@ local.properties
 .idea/
 *.iml
 out/
+.qoder/
 
 # ---- NDK ----
 .externalNativeBuild/

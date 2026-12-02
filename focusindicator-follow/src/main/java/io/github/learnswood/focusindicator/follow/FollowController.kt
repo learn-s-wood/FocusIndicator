@@ -38,6 +38,22 @@ class FollowController(
     /** 焦点项预测落点（窗口坐标），滚完核对，对不上就把框放回焦点项上 */
     private var predicted: IntArray? = null
 
+    /** 下一帧要跟随的焦点项；全局焦点分发里只记目标，跟随排到 post 里执行 */
+    private var pendingFocus: View? = null
+
+    /** 焦点跟随延到下一帧（与 FI 自身 postFollow 同语义）：全局焦点分发是同步回调链，
+     *  各容器的 hide/接力写档也在其中同步完成，post 里再跟随读到的接力点必然是本次的；
+     *  否则同步跟随会早于其他容器的 hide（监听注册顺序无保证），读到上一轮的旧档 */
+    private val followFocusRunnable = Runnable {
+        val target = pendingFocus ?: return@Runnable
+        pendingFocus = null
+        // windowToken 代替 isAttachedToWindow()：后者要 API 19，库的 minSdk 是 17
+        if (container.windowToken == null) return@Runnable
+        // post 延迟窗口里焦点可能又被抢占（窗口切换等）：只跟仍是当前焦点的目标，过期的丢弃
+        if (!target.isFocused) return@Runnable
+        followTo(target)
+    }
+
     /** 切手动模式并开始监听，容器已 attach 时调用 */
     fun attach() {
         container.setAutoFollow(false)
@@ -52,6 +68,7 @@ class FollowController(
         aligning = null
         alignAttempts = 0
         predicted = null
+        pendingFocus = null
         container.setTrackTargetLayout(true)
     }
 
@@ -62,6 +79,12 @@ class FollowController(
         if (newFocus == null || !isInside(newFocus)) {
             return
         }
+        pendingFocus = newFocus
+        container.post(followFocusRunnable)
+    }
+
+    /** 跟随焦点项到安置落点：算 item/位移并驱动框与列表（post 帧执行，布局以当帧为准） */
+    private fun followTo(newFocus: View) {
         val list = listOfTarget(newFocus) ?: return
         val aligner = alignerProvider.alignerFor(list) ?: return
         // 焦点可能在 item 内部的子 view 上：列表滚的是 item，框跟的是焦点本身

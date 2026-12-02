@@ -42,6 +42,12 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.btnTabGridDemo).setOnClickListener {
             startActivity(Intent(this, TabGridActivity::class.java))
         }
+        findViewById<View>(R.id.btnOverlayDemo).setOnClickListener {
+            startActivity(Intent(this, OverlayDemoActivity::class.java))
+        }
+        findViewById<View>(R.id.btnOverlayListDemo).setOnClickListener {
+            startActivity(Intent(this, OverlayListDemoActivity::class.java))
+        }
 
         // 默认焦点落在第一个 tab 上
         val firstTab = findViewById<View>(R.id.tab1)

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+    FollowRecyclerView：在布局里声明这条列表怎么参与整页飞框的滚动跟随。
+        三条属性一一对应 GravityAligner 的构造参数，没有额外语义：
+        fiFollowAxis   轴向，auto 从 LayoutManager 推断；none 表示不参与跟随；
+        fiFollowGravity 对齐重力，start/end 对起止边、center 对中心；
+        fiFollowMargin  距重力边的边距，center 时是相对中心的有符号偏移。
+        自定义 LayoutManager 推不出轴向时按纵向处理，要横向就显式写。
+    -->
+    <declare-styleable name="FollowRecyclerView">
+        <attr name="fiFollowAxis">
+            <enum name="auto" value="0" />
+            <enum name="vertical" value="1" />
+            <enum name="horizontal" value="2" />
+            <enum name="none" value="3" />
+        </attr>
+        <attr name="fiFollowGravity">
+            <enum name="start" value="0" />
+            <enum name="center" value="1" />
+            <enum name="end" value="2" />
+        </attr>
+        <attr name="fiFollowMargin" format="dimension" />
+    </declare-styleable>
+</resources>

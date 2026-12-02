@@ -14,6 +14,7 @@ Android TV / 机顶盒的焦点飞框库。焦点指示器从 item 里剥出来�
 - 跨容器接力。同页多个容器绑同一个 `Group`，上下换行时飞框从上一行飞过来。
 - 业务零侵入。item 只需 `focusable="true"`。自带焦点样式的 item 可用 `tag="fi:ignore"` 豁免，不配 `corner()` 时圆角自动跟随 item。
 - 按 item 定制视觉。同一个容器里可以给个别 item 换底色、描边或渐变，飞框照样连续飞行；没设置过的属性沿用默认层。
+- 整页一个框可选。`FocusIndicatorOverlay` 把绘制层挂在页面内容层上，业务容器只是普通 ViewGroup，页面根不用改结构；样式用 tag 声明，区域容器开 `clipChildren = true` 也裁不到它。
 
 ## 效果预览
 
@@ -45,7 +46,7 @@ Android TV / 机顶盒的焦点飞框库。焦点指示器从 item 里剥出来�
 FocusIndicator/
 ├── focusindicator/               # 功能库（零依赖）
 ├── focusindicator-follow/        # 可选伴生库：滚动列表跟随编排
-├── app/                          # Demo：六个场景 + Tab 页
+├── app/                          # Demo：六个场景 + Tab 页 + Overlay 页
 └── docs/                         # 预览图与 GIF
 ```
 
@@ -296,7 +297,35 @@ container.followToOffset(focused, dx.toFloat(), dy.toFloat())
 
 ### 8. 滚动列表「焦点不动、列表动」（可选伴生库）
 
-电视上常见的观感：焦点换一个，列表把选中项滚到中间，而飞框看起来停在原地。这套编排放在可选伴生库 `focusindicator-follow`，核心库保持零依赖。控制器只依赖安置策略接口 `ListAligner`，不关心列表用什么 LayoutManager：
+电视上常见的观感：焦点换一个，列表把选中项滚到中间，而飞框看起来停在原地。这套编排放在可选伴生库 `focusindicator-follow`，核心库保持零依赖。
+
+**属性化接入（推荐）**：布局里声明属性，页面代码里不出现控制器：
+
+```xml
+<io.github.learnswood.focusindicator.follow.FollowRecyclerView
+    android:id="@+id/shelf"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    app:fiFollowAxis="horizontal"
+    app:fiFollowGravity="center"
+    app:fiFollowMargin="24dp" />
+```
+
+```kotlin
+overlay.attach(this)   // 列表上屏后自己找到这套框并登记，摘下来自动注销
+```
+
+| 属性 | 取值 | 说明 |
+| --- | --- | --- |
+| `fiFollowAxis` | `auto` / `vertical` / `horizontal` / `none` | 轴向；`auto` 从 LayoutManager 推断，`none` 表示这条列表不参与跟随 |
+| `fiFollowGravity` | `start` / `center` / `end` | 对齐重力 |
+| `fiFollowMargin` | dimension | 距重力边的边距，`center` 时是相对中心的有符号偏移 |
+
+嵌套直接写在各自的列表上（竖向列表里一格格横向货架，内外都声明）：焦点落在哪条链上，链上每层就各管自己那条轴，位移相加后框只飞一次，不会先冲过头再被拉回。属性可以抽成 `<style>` 复用，几条货架用同一份。
+
+轴向写成 `auto` 但 LayoutManager 是自定义的、推不出方向时，会按纵向处理并打一条 warning，这时显式写 `fiFollowAxis` 即可。
+
+需要自定义 `ListAligner`、多个 overlay 或运行时换策略时，仍可用控制器手动接线（同一套编排，属性化只是它的自动入口）：
 
 ```kotlin
 val aligner = GravityAligner.center(horizontal = false)   // 普通 RecyclerView，纵向居中
@@ -304,6 +333,16 @@ val controller = FollowController(container, listOf(recyclerView), AlignerProvid
 controller.attach()    // 内部 setAutoFollow(false)，焦点一变框和列表同时动
 // 不用时 controller.detach()
 ```
+
+第一个参数换成整页框，就是同一套编排的 overlay 版本：
+
+```kotlin
+val controller = OverlayFollowController(overlay, listOf(recyclerView), AlignerProvider { aligner })
+controller.attach()
+// 列表动态增删：controller.addList(rv) / controller.removeList(rv)
+```
+
+两者的差别只在“哪些焦点归自己管”：容器版看子树，整页版看同一个窗口（弹窗是独立窗口，不掺和）。安置策略、预测落点、补安置这些完全一样，`ListAligner` 两边通用。
 
 居边的用法：
 
@@ -393,6 +432,105 @@ container.setFocusOut(View.FOCUS_UP, false)
 2. 能横滚的列表，“锁死”会先触发一次滚动兜底再被拦下，可能有轻微回弹；网格的右向没有可滚内容，不受影响。
 3. 强制目标如果落在另一个 `FocusIndicatorLayout` 里，想让飞框跟过去，两边要绑同一个 `Group`，否则是旧框淡出、新框淡入。
 
+## 另一个入口：整页一个框（FocusIndicatorOverlay）
+
+`FocusIndicatorLayout` 要求一个容器包一组 item，页面里有几块区域就是几个容器。区域一多、层级一深，或者某个容器必须 `clipChildren="true"`，这套写法就有点别扭。`FocusIndicatorOverlay` 换个思路：绘制层挂在页面内容层上，整页只有一套框。
+
+差别只在绘制层的位置。容器方案里框住在容器内部，跨容器要靠 `Group` 接力；overlay 的框不进任何业务容器，从页面左上角飞到右下角也是同一段轨迹，中间容器怎么裁都裁不到。
+
+### 接入方式
+
+页面根保持原样，区域容器照旧，只是多一个 tag：
+
+```xml
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:tag="fi:style=tab"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:tag="fi:style=card"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+</LinearLayout>
+```
+
+区域容器本身是普通 ViewGroup，不用换控件，也不用管 `clipChildren`。样式在代码里按 key 注册，再挂到 Activity 上：
+
+```kotlin
+val overlay = FocusIndicatorOverlay(this)
+
+overlay.style("tab").behind()
+    .fill(0xFFFF5000.toInt())
+    .cornerAuto()
+
+overlay.style("card").front()
+    .stroke(Color.WHITE, dp(2))
+    .padding(dp(4))
+
+overlay.defaultStyle().behind()
+    .fill(0xFF33C08A.toInt())
+
+overlay.attach(this)                         // 挂到 android.R.id.content
+```
+
+`attach(activity)` 用的是 Activity 的内容层，铺满窗口、不参与业务布局，页面根用什么容器都行，不用为了它多包一层。
+
+页面根上不要放不透明背景。底层是内容层的第一个子 View，垫在页面根下面，页面根一带背景就把它盖住了；底色交给窗口的 `windowBackground`。
+
+想自己指定宿主，比如要让贴边的外扩描边不被内容层裁掉，在布局里放一个 `clipChildren="false"` 的 FrameLayout 交给 `attach(root)`：
+
+```xml
+<FrameLayout
+    android:id="@+id/fiHost"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false" />
+```
+
+```kotlin
+overlay.attach(findViewById(R.id.fiHost))
+```
+
+宿主得是能叠子 View 的容器，线性容器不行，原因见注意事项第 12 条。
+
+`behind()` / `front()` 的分工和链式方法跟容器方案一样，见下文 Layer 表。
+
+### tag 怎么找
+
+从焦点 View 往上走，遇到的第一个 `fi:style=key` 生效：
+
+1. item 自己带 tag 就用它，祖先写什么都不管
+2. item 没带就看父级，一层层往上直到页面根
+3. 整条链都没有 tag，用 `defaultStyle()`
+4. tag 指向没注册的 key，也回落到 `defaultStyle()`
+
+豁免还是 `fi:ignore`，可以和样式写在同一个 tag 里，用 `|` 隔开：
+
+```xml
+<TextView android:tag="fi:ignore|fi:style=card" />
+```
+
+### 两个方案怎么选
+
+| | `FocusIndicatorLayout` | `FocusIndicatorOverlay` |
+| --- | --- | --- |
+| 绘制层 | 每个容器一套，住在容器内部 | 整页一套，住在页面内容层里 |
+| 接入 | 控件直接写在布局里 | `attach(activity)`，页面根保持原样 |
+| 跨区域移动 | 绑同一个 `Group` 才连续，否则旧框淡出新框淡入 | 天生连续，不需要 `Group` |
+| 容器 `clipChildren` | 必须 `false`，否则外扩描边被裁 | 区域容器随意 |
+| 样式声明 | 代码注册，`behind(view)` / `front(view)` 按 item 覆盖 | 代码注册，tag 就近解析，item 自己写 tag 等于这一项单独一套 |
+| 焦点移出控制 | `setFocusOut` / `setFocusTarget` | 不提供 |
+| 渐变、放大贴合、淡入淡出 | 都有 | 都有 |
+
+一句话：区域多、层级深、跨区域要连续飞行，用 overlay；只有一两块区域，或者要用焦点边界那套开关，用容器。
+
 ## API
 
 ### FocusIndicatorLayout
@@ -467,6 +605,32 @@ view.clear()                                              // 收起
 
 `setStyle()` 只在样式变化时调。`update()` 的宽高是真实重绘，圆角传 px。`hasIndicator()` 返回当前有没有画东西。
 
+### FocusIndicatorOverlay
+
+绘制层挂在页面根上，整页一个框，用法见上一章。
+
+| 方法 | 说明 |
+| --- | --- |
+| `attach(activity)` | 挂到 Activity 的内容层（`android.R.id.content`），页面根保持原样 |
+| `attach(root)` | 挂到指定宿主：底层插到第一个子 View 之前，顶层压到最后，宿主得能叠子 View |
+| `style(key)` | 注册一套命名样式，对应布局里的 `fi:style=key`，返回 `StyleGroup` |
+| `defaultStyle()` | 没写 tag 的区域用这套 |
+| `setDuration(ms)` | 飞框动画时长，默认 220ms |
+| `setFadeDuration(fadeInMs, fadeOutMs)` | 显示/隐藏淡入淡出，默认 180 / 140ms，传 `0` 关闭 |
+| `setAutoFollow(boolean)` | 关闭自动跟随，改为自行调用 `followTo()` / `snapTo()` / `followToOffset()`；关掉时会把当前框收起 |
+| `setTrackTargetLayout(boolean)` | 是否逐帧重采目标外形，默认 `true` |
+| `followTo(view)` | 飞到指定 View，走完整动画 |
+| `followToOffset(view, dx, dy)` | 飞到 view 平移 (dx, dy) 之后的位置 |
+| `snapTo(view)` | 直接对齐到指定 View，无动画 |
+| `requestSnap()` | 按当前焦点重新跟随一次 |
+| `ignoreFocus(view)` | 让某个子 View 不显示飞框 |
+| `unignoreFocus(view)` | 取消豁免 |
+| `isFocusIgnored(view)` | 查询该 View 是否被豁免，含 tag 方式 |
+
+`StyleGroup.behind()` / `front()` 返回 `StyleLayer`，方法名与上面的 Layer 一一对应（`fill` / `fillGradient` / `stroke` / `strokeGradient` / `glow` / `padding` / `corner` / `cornerAuto` / `enable`），返回自身，可以一直链下去。
+
+tag 常量：`FocusIndicatorOverlay.TAG_STYLE_PREFIX`（`fi:style=`）、`TAG_IGNORE`（`fi:ignore`）。
+
 ## 注意事项
 
 1. item 不要设置不透明背景。底层实心底色画在 item 之下，item 有背景就会盖住色块。需要卡片底色的话，改用 `front()` 的描边 + 外发光，Demo 的网格场景就是这么做的。
@@ -479,10 +643,13 @@ view.clear()                                              // 收起
 8. 光晕在 API 19 的盒子上别开太大：半径 ≤ 8px、颜色 alpha ≤ 0x40，调大 `layers` 会更吃 GPU。
 9. 豁免的 item 必须自己画焦点态。`fi:ignore` 只让容器闭嘴，item 没有 selector 或背景变化的话用户看不出焦点在哪。最好带点过渡，见第 4 节。
 10. 自动圆角只在背景引用变化时重读。同一个 `StateListDrawable` 在不同 state 下换 shape 不会被感知，这类 item 请显式 `corner()`，或保证各状态圆角一致。
+11. overlay 的底层同样垫在内容之下，任何祖先有不透明背景都会把它盖住。实心底色只适合直接铺在窗口背景上的区域，自带卡片背景的容器改用 `front()` 的描边。
+12. 自己指定宿主时，容器得是 `FrameLayout` 这类能叠子 View 的。底层靠插在第一个子 View 之前实现，挂到 `LinearLayout` 上会顶出一个等高的空位，打乱原本排布。默认的 `attach(activity)` 用内容层，没这个问题。
+13. overlay 只管画，不带焦点移出控制，`setFocusOut` / `setFocusTarget` 属于容器方案。需要这类开关的页面，区域容器仍用 `FocusIndicatorLayout` 兜住焦点边界、不配样式，框交给 overlay 画，两套可以同页共存。
 
 ## Demo
 
-`app` 模块有六个场景（效果见上方预览），另有 Tab + 网格 / 横向列表页（主页入口按钮），装到电视 / 盒子 / 模拟器上用遥控器操作：
+`app` 模块有六个场景（效果见上方预览），另有 Tab + 网格 / 横向列表页、整页 Overlay 页和 Overlay + 滚动列表页（主页入口按钮），装到电视 / 盒子 / 模拟器上用遥控器操作：
 
 ```bash
 ./gradlew :app:installDebug
@@ -490,11 +657,15 @@ view.clear()                                              // 收起
 
 每个 item 都画了一圈 1dp 细线框（`bg_item_bounds`）标出自身边界，用来对照飞框与 item 的空隙：示例 2 留 3dp、示例 3 留 5dp。示例 5 是反例，`padding 2dp` 小于 `stroke 3dp`，描边内沿压进卡片 1dp。
 
+Overlay 页的三块区域都套在 `clipChildren="true"` 的紧凑容器里，用来对照外扩描边不被裁。卡片区第二项自己在 tag 里改成 tab 样式，第三项写 `fi:ignore` 豁免，网格区整块不写 tag 走默认样式。
+
+Overlay + 列表页同时验证两种接入：上半段是属性声明的竖向网格（`fiFollowAxis=auto`），下半段是竖向货架 × 横向列表的嵌套（内外两层各自声明轴向），焦点落到哪条货架就由那条负责安置，外层不被牵连。
+
 ## 环境
 
 - 库：`minSdk 17` / `compileSdk 33` / Kotlin 1.8.10 / AGP 8.1.3，仅依赖 Kotlin 标准库
 - 伴生库：同核心库配置，另依赖 `androidx.recyclerview:recyclerview:1.2.1`（api 传递）
-- Demo 额外引入了 `androidx.recyclerview:1.2.1`、`androidx.fragment:fragment-ktx:1.3.6`（`minSdk` 均与 17 匹配），库本体不依赖 AndroidX
+- Demo 额外引入了 `androidx.core:core:1.5.0`、`androidx.recyclerview:1.2.1`、`androidx.fragment:fragment-ktx:1.3.6`（`minSdk` 均与 17 匹配），库本体不依赖 AndroidX
 
 ## 版本记录
 

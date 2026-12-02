@@ -27,8 +27,28 @@ implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 
 ### 新增
 
+- `FocusIndicatorOverlay`：整页一套焦点框。绘制层挂在页面内容层上，业务容器保持普通 ViewGroup，框不再受容器层级和 `clipChildren` 限制；跨区域移动是一段连续轨迹，不需要绑 `Group`。
+- 样式用 tag 声明：`android:tag="fi:style=tab"`。从焦点 View 往上找最近的 tag，item 自己的 tag 优先于祖先，整条链没有 tag 或 tag 指向未注册的 key 时用 `defaultStyle()`。常量 `FocusIndicatorOverlay.TAG_STYLE_PREFIX`。
+- 豁免可以和样式写在同一个 tag 里，用 `|` 分隔：`fi:ignore|fi:style=card`。
+- `attach(activity)` 直接挂到 Activity 的内容层（`android.R.id.content`），页面根不用为它改结构，也不再要求是 `FrameLayout`。需要固定宿主时改传自己的 `ViewGroup`。
+- `attach(root)` 分体挂载：底层插到页面根的第一个子 View 之前垫在内容下，顶层留在绘制层里压在最上面。
+- `setAutoFollow(boolean)`：关掉自动跟随，改由外部驱动 `followTo()` / `snapTo()` / `followToOffset()`；关掉时收起当前框。
+- `OverlayFollowController`：整页框版的滚动列表跟随控制器，接 `FocusIndicatorOverlay`，与容器版 `FollowController` 不共享代码。安置策略仍用 `ListAligner` / `AlignerProvider` / `GravityAligner`。
+- `FollowRecyclerView`：属性化接入。布局里写 `app:fiFollowAxis`（`auto` / `vertical` / `horizontal` / `none`）、`app:fiFollowGravity`（`start` / `center` / `end`）、`app:fiFollowMargin` 即可参与跟随，页面代码不用再建控制器。上屏时沿视图树找到最近的 `FocusIndicatorOverlay` 自注册，摘下来自注销，Adapter 里临时 new 的列表也能接上。
+- `OverlayFollowController.addList(list)` / `removeList(list)`：列表可随页面动态增删，`attach()` 改为幂等。
 - `followToOffset(view, dx, dy)`：飞到 view 平移 (dx, dy) 后的位置；位置固定，宽高仍跟随目标实时外形。
 - 可选伴生模块 `focusindicator-follow`：滚动列表「焦点不动、列表动」。`FollowController` 编排 + `ListAligner` 安置策略接口 + `GravityAligner`（居中/居左/居右/居上/居下 + 边距）+ `AlignerProvider` + `AlignShift`。坐标 `com.github.learn-s-wood.FocusIndicator:focusindicator-follow:<tag>`。
+
+### 修复
+
+- 嵌套列表（竖向货架里的横向列表）竖向移动时框先冲过头再闪回：之前只让最内层那条列表负责安置，外层竖向没人滚，框按滚动前的几何起飞、等外层滚上去再被拉回。改为沿焦点所在的列表链逐层安置，每层管自己那条轴，位移相加后框只飞一次。
+- 焦点先于 layout 到达时框不显示：目标宽高还是 0 时改为等下一帧重试，最多 3 帧，之前会直接收起。
+- 隐藏后残留的跟随任务把框又画回上一个 item：`hideIndicator()` 现在一并取消排队中的跟随。
+- `followTo(view)` 不走样式组解析，手动飞行时沿用上一个区域的样式，没配任何样式时什么都不画。
+- 自定义宿主不是 `FrameLayout` 时在 measure 阶段崩溃：改走带 `LayoutParams` 的 `addView`，由宿主自己转换。
+- 从窗口移除再挂回来后底层色块消失：重新 attach 时补挂绘制底层。
+- `followTo` / `followToOffset` 对不可见目标会飞到屏幕左上角：先判可见性再起飞。
+- 视图移除后仍缓存最后一个目标 View 的圆角与背景，长持有 overlay 时无法回收。
 
 ## 1.1.0 — 2026-11-18
 

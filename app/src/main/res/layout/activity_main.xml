@@ -69,6 +69,32 @@
                         android:text="@string/demo_entry_tab_grid"
                         android:textColor="@color/demo_text_primary"
                         android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/btnOverlayDemo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginStart="8dp"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/demo_entry_overlay"
+                        android:textColor="@color/demo_text_primary"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/btnOverlayListDemo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginStart="8dp"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/demo_entry_overlay_list"
+                        android:textColor="@color/demo_text_primary"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </io.github.learnswood.focusindicator.FocusIndicatorLayout>
         </LinearLayout>
