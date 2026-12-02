@@ -6,6 +6,24 @@
 implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 ```
 
+## 1.4.0-alpha1 — 2026-12-02
+
+### 新增
+
+- `FocusIndicatorOverlay`：整页一套焦点框。绘制层挂在页面内容层上，业务容器保持普通 ViewGroup，框不再受容器层级和 `clipChildren` 限制；跨区域移动是一段连续轨迹，不需要绑 `Group`。
+- 样式用 tag 声明：`android:tag="fi:style=tab"`。从焦点 View 往上找最近的 tag，item 自己的 tag 优先于祖先，整条链没有 tag 或 tag 指向未注册的 key 时用 `defaultStyle()`；连 `defaultStyle()` 都没注册就不画。手动 `followTo()` / `followToOffset()` 走同一套解析，跨区域跟随会换样式。常量 `FocusIndicatorOverlay.TAG_STYLE_PREFIX`。
+- 豁免可以和样式写在同一个 tag 里，用 `|` 分隔：`fi:ignore|fi:style=card`。
+- `attach(activity)` 直接挂到 Activity 的内容层（`android.R.id.content`），页面根不用为它改结构，也不再要求是 `FrameLayout`。需要固定宿主时改传自己的 `ViewGroup`。
+- `attach(root)` 分体挂载：底层插到页面根的第一个子 View 之前垫在内容下，顶层留在绘制层里压在最上面。
+- `setAutoFollow(boolean)`：关掉自动跟随，改由外部驱动 `followTo()` / `snapTo()` / `followToOffset()`；关掉时收起当前框。
+- `OverlayFollowController`：整页框版的滚动列表跟随控制器，接 `FocusIndicatorOverlay`，与容器版 `FollowController` 不共享代码。安置策略仍用 `ListAligner` / `AlignerProvider` / `GravityAligner`。嵌套列表（竖向货架里的横向列表）沿焦点所在的列表链逐层安置，每层管自己那条轴，位移相加后框只飞一次。
+- `FollowRecyclerView`：属性化接入。布局里写 `app:fiFollowAxis`（`auto` / `vertical` / `horizontal` / `none`）、`app:fiFollowGravity`（`start` / `center` / `end`）、`app:fiFollowMargin` 即可参与跟随，页面代码不用再建控制器。上屏时沿视图树找到最近的 `FocusIndicatorOverlay` 自注册，摘下来自注销，Adapter 里临时 new 的列表也能接上。
+- `OverlayFollowController.addList(list)` / `removeList(list)`：列表可随页面动态增删，`attach()` 改为幂等。
+
+### 升级说明
+
+- 预发布版本：正式 `1.4.0` 之前 API 仍可能调整。
+
 ## 1.3.0 — 2026-11-25
 
 ### 新增
@@ -27,15 +45,6 @@ implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 
 ### 新增
 
-- `FocusIndicatorOverlay`：整页一套焦点框。绘制层挂在页面内容层上，业务容器保持普通 ViewGroup，框不再受容器层级和 `clipChildren` 限制；跨区域移动是一段连续轨迹，不需要绑 `Group`。
-- 样式用 tag 声明：`android:tag="fi:style=tab"`。从焦点 View 往上找最近的 tag，item 自己的 tag 优先于祖先，整条链没有 tag 或 tag 指向未注册的 key 时用 `defaultStyle()`；连 `defaultStyle()` 都没注册就不画。手动 `followTo()` / `followToOffset()` 走同一套解析，跨区域跟随会换样式。常量 `FocusIndicatorOverlay.TAG_STYLE_PREFIX`。
-- 豁免可以和样式写在同一个 tag 里，用 `|` 分隔：`fi:ignore|fi:style=card`。
-- `attach(activity)` 直接挂到 Activity 的内容层（`android.R.id.content`），页面根不用为它改结构，也不再要求是 `FrameLayout`。需要固定宿主时改传自己的 `ViewGroup`。
-- `attach(root)` 分体挂载：底层插到页面根的第一个子 View 之前垫在内容下，顶层留在绘制层里压在最上面。
-- `setAutoFollow(boolean)`：关掉自动跟随，改由外部驱动 `followTo()` / `snapTo()` / `followToOffset()`；关掉时收起当前框。
-- `OverlayFollowController`：整页框版的滚动列表跟随控制器，接 `FocusIndicatorOverlay`，与容器版 `FollowController` 不共享代码。安置策略仍用 `ListAligner` / `AlignerProvider` / `GravityAligner`。嵌套列表（竖向货架里的横向列表）沿焦点所在的列表链逐层安置，每层管自己那条轴，位移相加后框只飞一次。
-- `FollowRecyclerView`：属性化接入。布局里写 `app:fiFollowAxis`（`auto` / `vertical` / `horizontal` / `none`）、`app:fiFollowGravity`（`start` / `center` / `end`）、`app:fiFollowMargin` 即可参与跟随，页面代码不用再建控制器。上屏时沿视图树找到最近的 `FocusIndicatorOverlay` 自注册，摘下来自注销，Adapter 里临时 new 的列表也能接上。
-- `OverlayFollowController.addList(list)` / `removeList(list)`：列表可随页面动态增删，`attach()` 改为幂等。
 - `followToOffset(view, dx, dy)`：飞到 view 平移 (dx, dy) 后的位置；位置固定，宽高仍跟随目标实时外形。
 - 可选伴生模块 `focusindicator-follow`：滚动列表「焦点不动、列表动」。`FollowController` 编排 + `ListAligner` 安置策略接口 + `GravityAligner`（居中/居左/居右/居上/居下 + 边距）+ `AlignerProvider` + `AlignShift`。坐标 `com.github.learn-s-wood.FocusIndicator:focusindicator-follow:<tag>`。
 
