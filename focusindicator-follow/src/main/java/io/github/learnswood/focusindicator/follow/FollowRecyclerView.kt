@@ -89,11 +89,11 @@ open class FollowRecyclerView @JvmOverloads constructor(
     }
 
     /**
-     * 当前配置对应的安置策略，[AXIS_NONE] 返回 null 表示不参与跟随。
-     *
-     * 每次跟随都重算：LayoutManager 可能在登记之后才设，轴向得跟着变
+     * 当前配置对应的安置策略，fiFollowAxis 为 none 时返回 null。
+     * 每次跟随都重算，LayoutManager 可能在登记之后才设。
+     * 默认由属性拼出 GravityAligner，子类可重写换策略
      */
-    internal fun aligner(): ListAligner? {
+    open fun aligner(): ListAligner? {
         val horizontal = horizontalOf() ?: return null
         return GravityAligner(horizontal, gravity, marginPx)
     }
@@ -109,7 +109,8 @@ open class FollowRecyclerView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
-    private fun horizontalOf(): Boolean? = when (axis) {
+    /** 当前轴向，auto 时按 LayoutManager 推断 */
+    protected open fun horizontalOf(): Boolean? = when (axis) {
         AXIS_HORIZONTAL -> true
         AXIS_VERTICAL -> false
         AXIS_NONE -> null

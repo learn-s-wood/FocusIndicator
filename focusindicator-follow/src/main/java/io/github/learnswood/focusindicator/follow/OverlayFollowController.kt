@@ -140,7 +140,14 @@ class OverlayFollowController(
         aligning = null
         alignAttempts = 0
         predicted = null
-        if (newFocus == null || !ownsFocus(newFocus)) {
+        if (newFocus == null) {
+            // 触摸模式下焦点会被清空。接管期间 overlay 自己的自动跟随是关的，
+            // 这里不收起框，它会一直留在原地
+            pendingFocus = null
+            overlay.snapTo(null)
+            return
+        }
+        if (!ownsFocus(newFocus)) {
             return
         }
         pendingFocus = newFocus
@@ -157,6 +164,13 @@ class OverlayFollowController(
     private fun followTo(newFocus: View) {
         val layers = chainOf(newFocus)
         if (layers.isEmpty()) {
+            // 焦点提到列表层上了：触摸滑动进 touch mode 时 clearChildFocus 会把焦点
+            // 从 item 上交给可聚焦的父级，落点可能是列表自己、包着列表的布局、整页 overlay。
+            // 这些都不是焦点项，框上去是一整块，直接收掉
+            if (isListContainer(newFocus)) {
+                overlay.snapTo(null)
+                return
+            }
             // 接管后 overlay 的自动跟随是关着的：焦点落在受控列表之外（顶栏按钮、tab 条等）
             // 时要按默认跟随画，否则框会停在上一处不动。
             // 焦点在没登记的 RecyclerView 里也走这里：那条列表不参与滚动跟随，
@@ -262,6 +276,29 @@ class OverlayFollowController(
 
     /** 焦点链上的一层：一条列表 + 它的安置策略 + 该列表里包着焦点的那个 item */
     private class Layer(val list: RecyclerView, val aligner: ListAligner, val item: View)
+
+    /**
+     * 焦点是不是列表层的东西：某条受控列表本身、包着它的容器、或整页 overlay。
+     *
+     * 触摸滑动进 touch mode 后焦点会从 item 上提到这些 ViewGroup（可聚焦的父级接手焦点），
+     * 它们代表不了一个焦点项，框上去会把整块区域框住，应该收掉而不是画
+     */
+    private fun isListContainer(view: View): Boolean {
+        // 列表自己拿到焦点也收：RecyclerView 是容器，框上去是整块
+        if (view === overlay || view is RecyclerView) {
+            return true
+        }
+        for (list in lists) {
+            var node = list.parent as? View
+            while (node != null) {
+                if (node === view) {
+                    return true
+                }
+                node = node.parent as? View
+            }
+        }
+        return false
+    }
 
     /**
      * 焦点所在的整条列表链，由内到外。

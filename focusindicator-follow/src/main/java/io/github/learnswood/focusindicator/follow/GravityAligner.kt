@@ -19,10 +19,10 @@ enum class Gravity { START, CENTER, END }
  * @param gravity 对齐重力
  * @param marginPx 距重力边的边距，CENTER 时为相对中心的有符号偏移
  */
-class GravityAligner(
-    private val horizontal: Boolean,
-    private val gravity: Gravity = Gravity.CENTER,
-    private val marginPx: Int = 0
+open class GravityAligner(
+    protected val horizontal: Boolean,
+    protected val gravity: Gravity = Gravity.CENTER,
+    protected val marginPx: Int = 0
 ) : ListAligner {
 
     override fun shiftOf(list: RecyclerView, child: View): AlignShift {
@@ -38,7 +38,7 @@ class GravityAligner(
     }
 
     override fun offsetOf(list: RecyclerView, child: View): Int =
-        anchor(child) - keyline(list)
+        anchor(list, child) - keyline(list)
 
     override fun canScrollToward(list: RecyclerView, offset: Int): Boolean {
         val direction = if (offset > 0) 1 else -1
@@ -47,11 +47,11 @@ class GravityAligner(
     }
 
     /** 把焦点项安置到位实际要滚的距离，受内容范围钳制，滚不动返回 0 */
-    private fun alignDelta(list: RecyclerView, child: View): Int {
+    protected open fun alignDelta(list: RecyclerView, child: View): Int {
         // 排版过程中改滚动位置会打乱这一帧，交给正常流程；不能改成立即滚或排下一帧重试，
         // 滚动时序一变连续按键时几次安置请求互相打断，焦点项会停在半路
         if (list.isComputingLayout) return 0
-        val delta = anchor(child) - keyline(list)
+        val delta = anchor(list, child) - keyline(list)
         if (delta == 0) return 0
         val min = -scrollOffset(list)
         val max = scrollRange(list) - scrollExtent(list) - scrollOffset(list)
@@ -59,15 +59,15 @@ class GravityAligner(
         return delta.coerceIn(min, max)
     }
 
-    /** 焦点项上参与对齐的那条边或中心 */
-    private fun anchor(child: View): Int = when (gravity) {
+    /** 焦点项上参与对齐的那条边或中心，重写可换锚点 */
+    protected open fun anchor(list: RecyclerView, child: View): Int = when (gravity) {
         Gravity.START -> if (horizontal) child.left else child.top
         Gravity.CENTER -> if (horizontal) (child.left + child.right) / 2 else (child.top + child.bottom) / 2
         Gravity.END -> if (horizontal) child.right else child.bottom
     }
 
     /** 视口上的对齐目标位置 */
-    private fun keyline(list: RecyclerView): Int {
+    protected open fun keyline(list: RecyclerView): Int {
         val start = if (horizontal) list.paddingLeft else list.paddingTop
         val end = if (horizontal) list.width - list.paddingRight else list.height - list.paddingBottom
         return when (gravity) {
@@ -77,13 +77,16 @@ class GravityAligner(
         }
     }
 
-    private fun scrollOffset(list: RecyclerView): Int =
+    /** 当前滚动位置 */
+    protected open fun scrollOffset(list: RecyclerView): Int =
         if (horizontal) list.computeHorizontalScrollOffset() else list.computeVerticalScrollOffset()
 
-    private fun scrollRange(list: RecyclerView): Int =
+    /** 内容总长 */
+    protected open fun scrollRange(list: RecyclerView): Int =
         if (horizontal) list.computeHorizontalScrollRange() else list.computeVerticalScrollRange()
 
-    private fun scrollExtent(list: RecyclerView): Int =
+    /** 视口长度 */
+    protected open fun scrollExtent(list: RecyclerView): Int =
         if (horizontal) list.computeHorizontalScrollExtent() else list.computeVerticalScrollExtent()
 
     companion object {

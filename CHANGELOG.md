@@ -6,6 +6,18 @@
 implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 ```
 
+## 1.4.0-alpha2 — 2026-12-07
+
+### 新增
+
+- 开放 `FollowRecyclerView.aligner()` 与 `horizontalOf()` 重写，子类可替换属性拼出的安置策略。
+- `GravityAligner` 改为可继承，`anchor` / `keyline` / `alignDelta` / `scrollOffset` / `scrollRange` / `scrollExtent` 均为 `protected open`。
+- `GravityAligner.anchor` 增加列表参数，重写时能取到列表和当前焦点；列表滚动度量不可信（自定义 LayoutManager）时重写三个度量方法。
+
+### 升级说明
+
+- 原有调用不用改。
+
 ## 1.4.0-alpha1 — 2026-12-02
 
 ### 新增
