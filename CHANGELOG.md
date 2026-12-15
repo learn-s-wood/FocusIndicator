@@ -6,6 +6,13 @@
 implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 ```
 
+## 1.4.0-alpha3 — 2026-12-15
+
+### 新增
+
+- `FollowRecyclerView.setSelectedPosition(position)`：按位置选中 item，不在屏上先滚过去，拿到焦点后由 `ListAligner` 安置到位。
+- `FollowRecyclerView.getSelectedPosition()`：返回当前选中位置，待选中滚动没停稳时返回目标位置，无焦点返回 `NO_POSITION`。
+
 ## 1.4.0-alpha2 — 2026-12-07
 
 ### 新增

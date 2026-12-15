@@ -7,11 +7,13 @@ package io.github.learnswood.focusindicator.demo
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.learnswood.focusindicator.FocusIndicatorOverlay
+import io.github.learnswood.focusindicator.follow.FollowRecyclerView
 
 /**
  * Overlay + 滚动列表：跟随全部由 FollowRecyclerView 的属性声明，页面里没有控制器代码。
@@ -49,6 +51,21 @@ class OverlayListDemoActivity : Activity() {
                 List(SHELF_ITEM_COUNT) { column -> "货架${row + 1}-${column + 1}" }
             }
         )
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        // 临时验证用：1 选中网格末项、2 选中货架末行
+        when (keyCode) {
+            KeyEvent.KEYCODE_1 -> {
+                findViewById<FollowRecyclerView>(R.id.ovListGrid).setSelectedPosition(GRID_ITEM_COUNT - 1)
+                return true
+            }
+            KeyEvent.KEYCODE_2 -> {
+                findViewById<FollowRecyclerView>(R.id.ovShelfStack).setSelectedPosition(SHELF_ROW_COUNT - 1)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

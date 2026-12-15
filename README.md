@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 ```kotlin
 // 模块的 build.gradle.kts
 dependencies {
-    implementation("com.github.learn-s-wood:FocusIndicator:1.4.0-alpha1")
+    implementation("com.github.learn-s-wood:FocusIndicator:1.4.0-alpha3")
 }
 ```
 
@@ -90,18 +90,18 @@ dependencyResolutionManagement {
 ```groovy
 // 模块的 build.gradle
 dependencies {
-    implementation 'com.github.learn-s-wood:FocusIndicator:1.4.0-alpha1'
+    implementation 'com.github.learn-s-wood:FocusIndicator:1.4.0-alpha3'
 }
 ```
 
 Gradle 6.7 及更早没有 `dependencyResolutionManagement`，把 `maven { url 'https://jitpack.io' }` 写进根 `build.gradle` 的 `allprojects { repositories { } }` 即可。
 
-版本号要与 GitHub 上的 tag 完全一致，当前最新 `1.4.0-alpha1`（预发布，最近的稳定版是 `1.3.0`），不带 `v` 前缀，可用版本见 [CHANGELOG.md](CHANGELOG.md)。
+版本号要与 GitHub 上的 tag 完全一致，当前最新 `1.4.0-alpha3`（预发布，最近的稳定版是 `1.3.0`），不带 `v` 前缀，可用版本见 [CHANGELOG.md](CHANGELOG.md)。
 
 需要滚动列表「焦点不动、列表动」编排时，再加可选伴生库（多模块坐标，用法见第 8 节）：
 
 ```kotlin
-implementation("com.github.learn-s-wood.FocusIndicator:focusindicator-follow:1.4.0-alpha1")
+implementation("com.github.learn-s-wood.FocusIndicator:focusindicator-follow:1.4.0-alpha3")
 ```
 
 混淆零配置：保留规则随 AAR 的 consumer rules 自动生效，使用方无需手动 keep。
@@ -324,6 +324,13 @@ overlay.attach(this)   // 列表上屏后自己找到这套框并登记，摘下
 嵌套直接写在各自的列表上（竖向列表里一格格横向货架，内外都声明）：焦点落在哪条链上，链上每层就各管自己那条轴，位移相加后框只飞一次，不会先冲过头再被拉回。属性可以抽成 `<style>` 复用，几条货架用同一份。
 
 轴向写成 `auto` 但 LayoutManager 是自定义的、推不出方向时，会按纵向处理并打一条 warning，这时显式写 `fiFollowAxis` 即可。
+
+按位置选中用 `setSelectedPosition(position)`：目标 item 没上屏会先 `smoothScrollToPosition` 滚到它，拿到焦点后仍由 `ListAligner` 安置到 keyline，和按键移焦点走同一条路。`getSelectedPosition()` 返回当前选中位置，待选中的滚动没停稳时先返回目标位置，列表里没有焦点时返回 `RecyclerView.NO_POSITION`。
+
+```kotlin
+shelf.setSelectedPosition(12)
+val current = shelf.getSelectedPosition()
+```
 
 需要自定义 `ListAligner`、多个 overlay 或运行时换策略时，仍可用控制器手动接线（同一套编排，属性化只是它的自动入口）：
 
@@ -669,7 +676,7 @@ Overlay + 列表页同时验证两种接入：上半段是属性声明的竖向�
 
 ## 版本记录
 
-最新版本：`1.4.0-alpha1`（预发布），核心库与伴生库同号。变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+最新版本：`1.4.0-alpha3`（预发布），核心库与伴生库同号。变更历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## License
 

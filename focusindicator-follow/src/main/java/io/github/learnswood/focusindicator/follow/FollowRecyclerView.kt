@@ -59,6 +59,18 @@ open class FollowRecyclerView @JvmOverloads constructor(
     /** 推不出轴向只提醒一次，跟随是高频路径，别刷日志 */
     private var axisWarned = false
 
+    /** 待选中的位置，NO_POSITION 表示没有 */
+    private var pendingSelect = RecyclerView.NO_POSITION
+
+    /** 等滚动停稳后把待选中的 item 落焦点 */
+    private val selectWatcher = object : OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                settleSelect()
+            }
+        }
+    }
+
     /** 上屏时 overlay 还没挂上：下一帧布局完再找一次 */
     private val registerRetry = object : ViewTreeObserver.OnPreDrawListener {
         override fun onPreDraw(): Boolean {
@@ -89,6 +101,50 @@ open class FollowRecyclerView @JvmOverloads constructor(
     }
 
     /**
+     * 选中指定位置：目标 item 没挂出来就先用 smoothScrollToPosition 滚到它，再让 item 拿焦点。
+     * 焦点一变就由整页跟随链路按 ListAligner 安置，和按键移焦点走同一条路
+     */
+    open fun setSelectedPosition(position: Int) {
+        post {
+            val count = adapter?.itemCount ?: 0
+            if (position !in 0 until count) return@post
+            val item = findViewHolderForAdapterPosition(position)?.itemView
+            if (item != null) {
+                focusItem(item)
+                return@post
+            }
+            pendingSelect = position
+            removeOnScrollListener(selectWatcher)
+            addOnScrollListener(selectWatcher)
+            smoothScrollToPosition(position)
+        }
+    }
+
+    /** 当前选中位置：待选中滚动没停稳时先报目标位置，否则按焦点所在 item 反查；没有焦点返回 NO_POSITION */
+    open fun getSelectedPosition(): Int {
+        if (pendingSelect != RecyclerView.NO_POSITION) {
+            return pendingSelect
+        }
+        val focused = findFocus() ?: return RecyclerView.NO_POSITION
+        val item = findContainingItemView(focused) ?: return RecyclerView.NO_POSITION
+        return getChildAdapterPosition(item)
+    }
+
+    /** 滚动停稳，item 已挂出来就落焦点 */
+    private fun settleSelect() {
+        if (pendingSelect == RecyclerView.NO_POSITION) return
+        val position = pendingSelect
+        pendingSelect = RecyclerView.NO_POSITION
+        removeOnScrollListener(selectWatcher)
+        findViewHolderForAdapterPosition(position)?.itemView?.let(::focusItem)
+    }
+
+    /** 触摸模式下普通 requestFocus 会被拒，退一步用 requestFocusFromTouch 顺带退出触摸模式 */
+    private fun focusItem(item: View) {
+        if (!item.requestFocus()) item.requestFocusFromTouch()
+    }
+
+    /**
      * 当前配置对应的安置策略，fiFollowAxis 为 none 时返回 null。
      * 每次跟随都重算，LayoutManager 可能在登记之后才设。
      * 默认由属性拼出 GravityAligner，子类可重写换策略
@@ -105,6 +161,8 @@ open class FollowRecyclerView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         cancelRetry()
+        pendingSelect = RecyclerView.NO_POSITION
+        removeOnScrollListener(selectWatcher)
         unbind()
         super.onDetachedFromWindow()
     }
