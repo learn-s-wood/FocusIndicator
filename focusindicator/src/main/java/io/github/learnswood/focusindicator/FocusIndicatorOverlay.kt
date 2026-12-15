@@ -21,6 +21,7 @@ import android.view.ViewTreeObserver
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import androidx.annotation.IntDef
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.max
@@ -51,8 +52,11 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : FrameLayout(context, attrs) {
 
-    private val behindView = FocusIndicatorView(context)
-    private val frontView = FocusIndicatorView(context)
+    /** 绘制层按需创建，对应层第一次有可画内容或交叉淡化才建 */
+    private var behindView: FocusIndicatorView? = null
+    private var frontView: FocusIndicatorView? = null
+    private var oldBehindView: FocusIndicatorView? = null
+    private var oldFrontView: FocusIndicatorView? = null
 
     /** 注册过的样式组；key 为空串是默认组 */
     private val groups = HashMap<String, StyleGroup>()
@@ -60,6 +64,8 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
     /** 当前生效的两层配置，切换组时整体拷入 */
     private val activeBehind = LayerState()
     private val activeFront = LayerState()
+    private val oldBehind = LayerState()
+    private val oldFront = LayerState()
     private var currentKey: String? = null
 
     private val currentRect = RectF()
@@ -67,6 +73,8 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
     private val toRect = RectF()
     private val layerRect = RectF()
     private val settleRect = RectF()
+    private val oldRect = RectF()
+    private val oldLayerRect = RectF()
     private val selfLocation = IntArray(2)
     private val targetLocation = IntArray(2)
 
@@ -77,10 +85,16 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
     private val interpolator = DecelerateInterpolator(1.8f)
     private var animator: ValueAnimator? = null
     private var duration = DEFAULT_DURATION
+    private var transition = TRANSITION_FLY
     private var followRetry = 0
 
     private var fadeAnimator: ValueAnimator? = null
+    private var crossFadeAnimator: ValueAnimator? = null
     private var contentAlpha = 0f
+    private var oldAlpha = 0f
+    private var oldBehindCorner = 0f
+    private var oldFrontCorner = 0f
+    private var hasOldFrame = false
     private var fadeInDuration = DEFAULT_FADE_IN
     private var fadeOutDuration = DEFAULT_FADE_OUT
 
@@ -184,8 +198,6 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
     init {
         // 绘制层要画到 item 之外，不能被自己裁掉
         clipChildren = false
-        addView(behindView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(frontView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     /**
@@ -196,13 +208,8 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
      * 根容器不要开 `clipChildren`，否则 overlay 自己也会被裁
      */
     fun attach(root: ViewGroup): FocusIndicatorOverlay {
-        if (behindView.parent !== root) {
-            (behindView.parent as? ViewGroup)?.removeView(behindView)
-            root.addView(behindView, 0, fillParams())
-        } else if (root.indexOfChild(behindView) != 0) {
-            root.removeView(behindView)
-            root.addView(behindView, 0, fillParams())
-        }
+        behindView?.let { attachBehind(root, it) }
+        oldBehindView?.let { attachBehind(root, it) }
         if (parent === root) {
             if (root.indexOfChild(this) != root.childCount - 1) {
                 root.bringChildToFront(this)
@@ -219,6 +226,17 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         FrameLayout.LayoutParams.MATCH_PARENT,
         FrameLayout.LayoutParams.MATCH_PARENT
     )
+
+    /** 底层插到宿主第一个子 View 之前，实心底色才垫得住内容 */
+    private fun attachBehind(root: ViewGroup, view: View) {
+        if (view.parent !== root) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            root.addView(view, 0, fillParams())
+        } else if (root.indexOfChild(view) != 0) {
+            root.removeView(view)
+            root.addView(view, 0, fillParams())
+        }
+    }
 
     /**
      * 挂到 Activity 的内容层，不用在布局里留宿主。
@@ -282,6 +300,19 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         }
     }
 
+    /**
+     * 焦点移动观感，默认 [TRANSITION_FLY]。
+     * [TRANSITION_FADE] 旧框原地淡出，淡完才在新位置淡入；
+     * [TRANSITION_CROSS_FADE] 旧框淡出与新框淡入同时进行；
+     * [TRANSITION_NONE] 无动画，直接落到新位置
+     */
+    fun setTransition(@TransitionMode transition: Int) {
+        this.transition = transition
+        if (transition != TRANSITION_CROSS_FADE) {
+            releaseOldLayers()
+        }
+    }
+
     /** 不做动画直接对齐，滚动或尺寸变化后手动校正用 */
     fun snapTo(target: View?) {
         if (target == null) {
@@ -301,6 +332,10 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             return
         }
         cancelAnimator()
+        val crossFading = crossFadeAnimator?.isRunning == true
+        if (!crossFading) {
+            clearOldFrame()
+        }
         measureRect(target, fromRect)
         currentRect.set(fromRect)
         currentTarget = target
@@ -308,14 +343,16 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         flyingToIgnored = false
         visible = true
         drawLayers()
-        fadeIn()
+        if (!crossFading) {
+            fadeIn()
+        }
         startSettle()
     }
 
     /** 按当前焦点重新跟随一次（带动画） */
     fun requestSnap() {
         val focused = rootView.findFocus() ?: return
-        if (selectGroupFor(focused)) {
+        if (hasDrawableGroupFor(focused)) {
             postFollow(focused)
         }
     }
@@ -330,6 +367,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             flyToAndHide(target)
             return
         }
+        snapshotOldFrame()
         if (!selectGroupFor(target)) {
             hideIndicator()
             return
@@ -348,6 +386,19 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         targetFixed = false
         flyingToIgnored = false
 
+        if (transition == TRANSITION_NONE) {
+            jumpToTarget()
+            return
+        }
+        if (transition == TRANSITION_FADE) {
+            fadeToTarget()
+            return
+        }
+        if (transition == TRANSITION_CROSS_FADE) {
+            crossFadeToTarget()
+            return
+        }
+        clearOldFrame()
         cancelAnimator()
 
         if (!visible) {
@@ -385,6 +436,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             flyToAndHide(target)
             return
         }
+        snapshotOldFrame()
         if (!selectGroupFor(target)) {
             hideIndicator()
             return
@@ -405,6 +457,19 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         targetFixed = true
         flyingToIgnored = false
 
+        if (transition == TRANSITION_NONE) {
+            jumpToTarget()
+            return
+        }
+        if (transition == TRANSITION_FADE) {
+            fadeToTarget()
+            return
+        }
+        if (transition == TRANSITION_CROSS_FADE) {
+            crossFadeToTarget()
+            return
+        }
+        clearOldFrame()
         cancelAnimator()
 
         if (!visible) {
@@ -476,14 +541,22 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
      * 延到下一帧再做：整棵树 attach 的过程中改宿主子列表会打乱它的遍历
      */
     private fun restoreBehindLayer() {
-        if (behindView.parent != null || parent !is ViewGroup) {
+        if (behindView == null && oldBehindView == null) {
             return
         }
+        val host = parent as? ViewGroup ?: return
         post {
             // windowToken 代替 isAttachedToWindow()：后者要 API 19，库的 minSdk 是 17
-            if (windowToken != null && behindView.parent == null) {
-                (parent as? ViewGroup)?.addView(behindView, 0, fillParams())
+            if (windowToken != null) {
+                behindView?.let { restoreOneBehind(host, it) }
+                oldBehindView?.let { restoreOneBehind(host, it) }
             }
+        }
+    }
+
+    private fun restoreOneBehind(host: ViewGroup, view: View) {
+        if (view.parent == null) {
+            host.addView(view, 0, fillParams())
         }
     }
 
@@ -495,12 +568,13 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         }
         observer = null
         // 底层平时寄放在页面根上，跟着一起撤掉
-        (behindView.parent as? ViewGroup)?.takeIf { it !== this }?.removeView(behindView)
+        behindView?.let { view ->
+            (view.parent as? ViewGroup)?.takeIf { it !== this }?.removeView(view)
+        }
         removeCallbacks(followRunnable)
         pendingTarget = null
         cancelAnimator()
-        fadeAnimator?.cancel()
-        fadeAnimator = null
+        releaseOldLayers()
         visible = false
         currentTarget = null
         targetFixed = false
@@ -515,8 +589,8 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         lastRect.setEmpty()
         contentAlpha = 0f
         applyContentAlpha()
-        behindView.clear()
-        frontView.clear()
+        behindView?.clear()
+        frontView?.clear()
         super.onDetachedFromWindow()
     }
 
@@ -551,11 +625,18 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             flyToAndHide(newFocus)
             return
         }
-        if (!selectGroupFor(newFocus)) {
+        if (!hasDrawableGroupFor(newFocus)) {
             hideIndicator()
             return
         }
         postFollow(newFocus)
+    }
+
+    /** 只查目标有没有可画的样式组，不改当前激活组 */
+    private fun hasDrawableGroupFor(target: View): Boolean {
+        val tagKey = styleKeyOf(target)
+        val group = (tagKey?.let { groups[it] }) ?: groups[DEFAULT_KEY] ?: return false
+        return group.drawable
     }
 
     /**
@@ -674,15 +755,46 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
 
     private fun drawLayers() {
         resolveActiveStyle()
-        drawLayer(activeBehind, behindView)
-        drawLayer(activeFront, frontView)
+        if (activeBehind.drawable) {
+            drawLayer(activeBehind, ensureBehindView())
+        } else {
+            behindView?.clear()
+        }
+        if (activeFront.drawable) {
+            drawLayer(activeFront, ensureFrontView())
+        } else {
+            frontView?.clear()
+        }
+    }
+
+    /** 底层首次有可画内容才建，插到页面根第一个子 View 之前 */
+    private fun ensureBehindView(): FocusIndicatorView {
+        behindView?.let { return it }
+        val view = FocusIndicatorView(context)
+        view.applyStyle(activeBehind.spec)
+        view.setContentAlpha(contentAlpha)
+        behindView = view
+        val root = parent as? ViewGroup
+        if (root != null && root !== this) {
+            attachBehind(root, view)
+        } else {
+            addView(view, 0, fillParams())
+        }
+        return view
+    }
+
+    /** 顶层首次有可画内容才建，放最后压在最上层 */
+    private fun ensureFrontView(): FocusIndicatorView {
+        frontView?.let { return it }
+        val view = FocusIndicatorView(context)
+        view.applyStyle(activeFront.spec)
+        view.setContentAlpha(contentAlpha)
+        frontView = view
+        addView(view, fillParams())
+        return view
     }
 
     private fun drawLayer(state: LayerState, view: FocusIndicatorView) {
-        if (!state.drawable) {
-            view.clear()
-            return
-        }
         layerRect.set(currentRect)
         layerRect.inset(-state.paddingPx, -state.paddingPx)
         view.update(layerRect, resolveCorner(state))
@@ -696,8 +808,8 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         }
         styleDirty = false
         styleTarget = target
-        behindView.applyStyle(activeBehind.spec)
-        frontView.applyStyle(activeFront.spec)
+        behindView?.applyStyle(activeBehind.spec)
+        frontView?.applyStyle(activeFront.spec)
     }
 
     private fun resolveCorner(state: LayerState): Float {
@@ -783,6 +895,10 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
 
     /** 落到豁免项：滑过去、路上淡完 */
     private fun flyToAndHide(target: View) {
+        if (transition != TRANSITION_FLY) {
+            hideIndicator()
+            return
+        }
         measureRect(target, toRect)
         if (toRect.isEmpty) {
             hideIndicator()
@@ -852,21 +968,224 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         animator = null
     }
 
+    /** 无动画模式：直接落到 toRect */
+    private fun jumpToTarget() {
+        cancelAnimator()
+        cancelFades()
+        clearOldFrame()
+        contentAlpha = 1f
+        applyContentAlpha()
+        currentRect.set(toRect)
+        visible = true
+        drawLayers()
+        startSettle()
+    }
+
+    /** 淡入淡出模式：旧框原地淡出，淡完落到新目标位置再淡入 */
+    private fun fadeToTarget() {
+        cancelAnimator()
+        if (!visible) {
+            currentRect.set(toRect)
+            visible = true
+            drawLayers()
+            fadeIn()
+            startSettle()
+            return
+        }
+        fadeTo(0f, fadeOutDuration) {
+            currentRect.set(toRect)
+            drawLayers()
+            fadeIn()
+            startSettle()
+        }
+    }
+
     private fun fadeIn() {
-        fadeTo(1f, fadeInDuration)
+        fadeTo(1f, if (transition == TRANSITION_NONE) 0L else fadeInDuration)
+    }
+
+    /** 交叉淡化：旧框留在原位淡出，新框在新位置同时淡入 */
+    private fun crossFadeToTarget() {
+        cancelAnimator()
+        cancelFades()
+        if (!visible) {
+            clearOldFrame()
+            currentRect.set(toRect)
+            visible = true
+            drawLayers()
+            fadeIn()
+            startSettle()
+            return
+        }
+        if (hasOldFrame) {
+            drawOldBackLayer()
+            drawOldFrontLayer()
+        }
+        currentRect.set(toRect)
+        contentAlpha = 0f
+        applyContentAlpha()
+        drawLayers()
+        startCrossFade()
+    }
+
+    /** 交叉淡化前把当前这帧存成旧框，得在切样式组之前调 */
+    private fun snapshotOldFrame() {
+        if (transition != TRANSITION_CROSS_FADE || !visible || currentRect.isEmpty) {
+            return
+        }
+        oldRect.set(currentRect)
+        oldBehind.copyFrom(activeBehind)
+        oldFront.copyFrom(activeFront)
+        oldBehindCorner = resolveCorner(activeBehind)
+        oldFrontCorner = resolveCorner(activeFront)
+        oldAlpha = contentAlpha
+        hasOldFrame = true
+    }
+
+    private fun startCrossFade() {
+        cancelCrossFade()
+        if (!hasOldFrame) {
+            fadeIn()
+            startSettle()
+            return
+        }
+        val total = maxOf(fadeInDuration, fadeOutDuration)
+        if (total <= 0L) {
+            contentAlpha = 1f
+            applyContentAlpha()
+            clearOldFrame()
+            startSettle()
+            return
+        }
+        val startOld = oldAlpha
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        crossFadeAnimator = animator
+        animator.duration = total
+        animator.addUpdateListener { animation ->
+            val progress = animation.animatedValue as Float
+            contentAlpha = progress
+            applyContentAlpha()
+            oldAlpha = startOld * (1f - progress)
+            applyOldAlpha()
+        }
+        animator.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (crossFadeAnimator === animation) {
+                    crossFadeAnimator = null
+                }
+                if (!cancelled) {
+                    contentAlpha = 1f
+                    applyContentAlpha()
+                    clearOldFrame()
+                    startSettle()
+                }
+            }
+        })
+        animator.start()
+    }
+
+    private fun drawOldBackLayer() {
+        if (!oldBehind.drawable) {
+            oldBehindView?.clear()
+            return
+        }
+        val view = ensureOldBehindView()
+        view.applyStyle(oldBehind.spec)
+        drawOldLayer(oldBehind, view, oldBehindCorner)
+    }
+
+    private fun drawOldFrontLayer() {
+        if (!oldFront.drawable) {
+            oldFrontView?.clear()
+            return
+        }
+        val view = ensureOldFrontView()
+        view.applyStyle(oldFront.spec)
+        drawOldLayer(oldFront, view, oldFrontCorner)
+    }
+
+    /** 旧框底层延后创建，只在旧框真的有底层可画时挂上来 */
+    private fun ensureOldBehindView(): FocusIndicatorView {
+        oldBehindView?.let { return it }
+        val view = FocusIndicatorView(context)
+        oldBehindView = view
+        val root = parent as? ViewGroup
+        if (root != null && root !== this) {
+            attachBehind(root, view)
+        } else {
+            addView(view, fillParams())
+        }
+        return view
+    }
+
+    /** 旧框顶层延后创建，插在当前顶层下方 */
+    private fun ensureOldFrontView(): FocusIndicatorView {
+        oldFrontView?.let { return it }
+        val view = FocusIndicatorView(context)
+        oldFrontView = view
+        val frontIndex = frontView?.let { indexOfChild(it) } ?: childCount
+        addView(view, frontIndex, fillParams())
+        return view
+    }
+
+    private fun drawOldLayer(state: LayerState, view: FocusIndicatorView, corner: Float) {
+        oldLayerRect.set(oldRect)
+        oldLayerRect.inset(-state.paddingPx, -state.paddingPx)
+        view.update(oldLayerRect, corner)
+        view.setContentAlpha(oldAlpha)
+    }
+
+    private fun applyOldAlpha() {
+        oldBehindView?.setContentAlpha(oldAlpha)
+        oldFrontView?.setContentAlpha(oldAlpha)
+    }
+
+    private fun clearOldFrame() {
+        if (!hasOldFrame && oldAlpha == 0f) {
+            return
+        }
+        hasOldFrame = false
+        oldAlpha = 0f
+        oldBehindView?.setContentAlpha(0f)
+        oldFrontView?.setContentAlpha(0f)
+        oldBehindView?.clear()
+        oldFrontView?.clear()
+        oldRect.setEmpty()
+    }
+
+    /** 离开交叉淡化或页面拆离时把旧框层整组拆掉，下次要用再重建 */
+    private fun releaseOldLayers() {
+        cancelFades()
+        clearOldFrame()
+        oldBehindView?.let { view ->
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.clear()
+        }
+        oldFrontView?.let { view ->
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.clear()
+        }
+        oldBehindView = null
+        oldFrontView = null
     }
 
     private fun fadeOut() {
-        fadeTo(0f, fadeOutDuration) {
+        fadeTo(0f, if (transition == TRANSITION_NONE) 0L else fadeOutDuration) {
             currentRect.setEmpty()
-            behindView.clear()
-            frontView.clear()
+            behindView?.clear()
+            frontView?.clear()
         }
     }
 
     private fun fadeTo(target: Float, duration: Long, onEnd: (() -> Unit)? = null) {
-        fadeAnimator?.cancel()
-        fadeAnimator = null
+        cancelFades()
+        clearOldFrame()
         if (duration <= 0L || contentAlpha == target) {
             contentAlpha = target
             applyContentAlpha()
@@ -899,9 +1218,20 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         animator.start()
     }
 
+    private fun cancelFades() {
+        fadeAnimator?.cancel()
+        fadeAnimator = null
+        cancelCrossFade()
+    }
+
+    private fun cancelCrossFade() {
+        crossFadeAnimator?.cancel()
+        crossFadeAnimator = null
+    }
+
     private fun applyContentAlpha() {
-        behindView.setContentAlpha(contentAlpha)
-        frontView.setContentAlpha(contentAlpha)
+        behindView?.setContentAlpha(contentAlpha)
+        frontView?.setContentAlpha(contentAlpha)
     }
 
     private fun onLayerChanged(groupKey: String) {
@@ -916,6 +1246,16 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             drawLayers()
         }
     }
+
+    /** 焦点移动观感取值，配合 [setTransition] */
+    @Retention(AnnotationRetention.SOURCE)
+    @IntDef(
+        FocusIndicatorOverlay.TRANSITION_FLY,
+        FocusIndicatorOverlay.TRANSITION_FADE,
+        FocusIndicatorOverlay.TRANSITION_CROSS_FADE,
+        FocusIndicatorOverlay.TRANSITION_NONE
+    )
+    annotation class TransitionMode
 
     /** 一套命名样式 */
     inner class StyleGroup internal constructor(internal val key: String) {
@@ -1023,6 +1363,18 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
 
         /** 默认组的 key，业务 tag 解析不到时用它 */
         private const val DEFAULT_KEY = ""
+
+        /** 框从旧位置滑到新位置 */
+        const val TRANSITION_FLY = 0
+
+        /** 旧框原地淡出，淡完才在新位置淡入 */
+        const val TRANSITION_FADE = 1
+
+        /** 旧框淡出与新框淡入同时进行 */
+        const val TRANSITION_CROSS_FADE = 2
+
+        /** 无动画，直接落到新位置 */
+        const val TRANSITION_NONE = 3
 
         private const val DEFAULT_FADE_IN = 180L
         private const val DEFAULT_FADE_OUT = 140L

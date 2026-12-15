@@ -7,8 +7,8 @@ package io.github.learnswood.focusindicator.demo
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
-import android.view.KeyEvent
 import android.view.View
+import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -26,6 +26,10 @@ class OverlayListDemoActivity : Activity() {
     /** 首次落焦点只做一次，来回切窗口不重置 */
     private var hasInitialFocus = false
 
+    private lateinit var overlay: FocusIndicatorOverlay
+    private var transitionMode = FocusIndicatorOverlay.TRANSITION_FLY
+    private var slowFade = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_overlay_list)
@@ -38,6 +42,7 @@ class OverlayListDemoActivity : Activity() {
             .cornerAuto()
             .padding(dp(4))
         overlay.attach(this)
+        this.overlay = overlay
 
         // 跟随策略全在布局属性上，这里只剩各列表自己的排版与数据
         val grid = findViewById<RecyclerView>(R.id.ovListGrid)
@@ -51,21 +56,45 @@ class OverlayListDemoActivity : Activity() {
                 List(SHELF_ITEM_COUNT) { column -> "货架${row + 1}-${column + 1}" }
             }
         )
+
+        setupControls(overlay)
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        // 临时验证用：1 选中网格末项、2 选中货架末行
-        when (keyCode) {
-            KeyEvent.KEYCODE_1 -> {
-                findViewById<FollowRecyclerView>(R.id.ovListGrid).setSelectedPosition(GRID_ITEM_COUNT - 1)
-                return true
+    private fun setupControls(overlay: FocusIndicatorOverlay) {
+        val modeButton = findViewById<TextView>(R.id.btnTransitionMode)
+        modeButton.setOnClickListener {
+            transitionMode = when (transitionMode) {
+                FocusIndicatorOverlay.TRANSITION_FLY -> FocusIndicatorOverlay.TRANSITION_FADE
+                FocusIndicatorOverlay.TRANSITION_FADE -> FocusIndicatorOverlay.TRANSITION_CROSS_FADE
+                FocusIndicatorOverlay.TRANSITION_CROSS_FADE -> FocusIndicatorOverlay.TRANSITION_NONE
+                else -> FocusIndicatorOverlay.TRANSITION_FLY
             }
-            KeyEvent.KEYCODE_2 -> {
-                findViewById<FollowRecyclerView>(R.id.ovShelfStack).setSelectedPosition(SHELF_ROW_COUNT - 1)
-                return true
-            }
+            overlay.setTransition(transitionMode)
+            modeButton.text = "动效：${transitionName(transitionMode)}"
         }
-        return super.onKeyDown(keyCode, event)
+        val fadeButton = findViewById<TextView>(R.id.btnSlowFade)
+        fadeButton.setOnClickListener {
+            slowFade = !slowFade
+            if (slowFade) {
+                overlay.setFadeDuration(600L, 500L)
+            } else {
+                overlay.setFadeDuration(180L, 140L)
+            }
+            fadeButton.text = if (slowFade) "淡入淡出：慢速" else "淡入淡出：默认"
+        }
+        findViewById<View>(R.id.btnJumpGridEnd).setOnClickListener {
+            findViewById<FollowRecyclerView>(R.id.ovListGrid).setSelectedPosition(GRID_ITEM_COUNT - 1)
+        }
+        findViewById<View>(R.id.btnJumpShelfEnd).setOnClickListener {
+            findViewById<FollowRecyclerView>(R.id.ovShelfStack).setSelectedPosition(SHELF_ROW_COUNT - 1)
+        }
+    }
+
+    private fun transitionName(mode: Int): String = when (mode) {
+        FocusIndicatorOverlay.TRANSITION_FLY -> "飞框"
+        FocusIndicatorOverlay.TRANSITION_FADE -> "顺序淡入淡出"
+        FocusIndicatorOverlay.TRANSITION_CROSS_FADE -> "交叉淡化"
+        else -> "无动画"
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

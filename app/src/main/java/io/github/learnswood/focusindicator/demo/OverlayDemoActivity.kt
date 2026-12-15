@@ -8,6 +8,7 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.learnswood.focusindicator.FocusIndicatorOverlay
 
@@ -23,6 +24,10 @@ class OverlayDemoActivity : Activity() {
     /** 首次落焦点只做一次 */
     private var hasInitialFocus = false
 
+    private lateinit var overlay: FocusIndicatorOverlay
+    private var transitionMode = FocusIndicatorOverlay.TRANSITION_FLY
+    private var slowFade = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_overlay_demo)
@@ -30,6 +35,45 @@ class OverlayDemoActivity : Activity() {
         val overlay = FocusIndicatorOverlay(this)
         setupStyles(overlay)
         overlay.attach(this)
+        this.overlay = overlay
+        setupControls(overlay)
+    }
+
+    private fun setupControls(overlay: FocusIndicatorOverlay) {
+        val modeButton = findViewById<TextView>(R.id.btnTransitionMode)
+        modeButton.setOnClickListener {
+            transitionMode = when (transitionMode) {
+                FocusIndicatorOverlay.TRANSITION_FLY -> FocusIndicatorOverlay.TRANSITION_FADE
+                FocusIndicatorOverlay.TRANSITION_FADE -> FocusIndicatorOverlay.TRANSITION_CROSS_FADE
+                FocusIndicatorOverlay.TRANSITION_CROSS_FADE -> FocusIndicatorOverlay.TRANSITION_NONE
+                else -> FocusIndicatorOverlay.TRANSITION_FLY
+            }
+            overlay.setTransition(transitionMode)
+            modeButton.text = "动效：${transitionName(transitionMode)}"
+        }
+        val fadeButton = findViewById<TextView>(R.id.btnSlowFade)
+        fadeButton.setOnClickListener {
+            slowFade = !slowFade
+            if (slowFade) {
+                overlay.setFadeDuration(600L, 500L)
+            } else {
+                overlay.setFadeDuration(180L, 140L)
+            }
+            fadeButton.text = if (slowFade) "淡入淡出：慢速" else "淡入淡出：默认"
+        }
+        findViewById<View>(R.id.btnJumpCard).setOnClickListener {
+            findViewById<View>(R.id.ovCard1).requestFocusFromTouch()
+        }
+        findViewById<View>(R.id.btnJumpGrid).setOnClickListener {
+            findViewById<View>(R.id.ovGrid1).requestFocusFromTouch()
+        }
+    }
+
+    private fun transitionName(mode: Int): String = when (mode) {
+        FocusIndicatorOverlay.TRANSITION_FLY -> "飞框"
+        FocusIndicatorOverlay.TRANSITION_FADE -> "顺序淡入淡出"
+        FocusIndicatorOverlay.TRANSITION_CROSS_FADE -> "交叉淡化"
+        else -> "无动画"
     }
 
     /** 窗口拿到焦点后再设初始焦点，onCreate 里设会被系统抢回去 */

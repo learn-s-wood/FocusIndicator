@@ -49,8 +49,8 @@ android {
 }
 
 dependencies {
-    // 刻意不引入任何第三方 / AndroidX 依赖：
-    // 使用方升级支撑库或使用 Compose 都不会与本库产生版本冲突
+    // 公开 API 的 @IntDef 注解；只参与编译，不向使用方传递依赖
+    compileOnly("androidx.annotation:annotation:1.5.0")
 }
 
 afterEvaluate {
