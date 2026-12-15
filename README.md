@@ -14,7 +14,7 @@ Android TV / 机顶盒的焦点飞框库。焦点指示器从 item 里剥出来�
 - 跨容器接力。同页多个容器绑同一个 `Group`，上下换行时飞框从上一行飞过来。
 - 业务零侵入。item 只需 `focusable="true"`。自带焦点样式的 item 可用 `tag="fi:ignore"` 豁免，不配 `corner()` 时圆角自动跟随 item。
 - 按 item 定制视觉。同一个容器里可以给个别 item 换底色、描边或渐变，飞框照样连续飞行；没设置过的属性沿用默认层。
-- 整页一个框可选。`FocusIndicatorOverlay` 把绘制层挂在页面内容层上，业务容器只是普通 ViewGroup，页面根不用改结构；样式用 tag 声明，区域容器开 `clipChildren = true` 也裁不到它。
+- 整页一个框可选。`FocusIndicatorOverlay` 把绘制层挂在页面内容层上，业务容器只是普通 ViewGroup，页面根不用改结构；样式用 tag 声明，区域容器开 `clipChildren = true` 也裁不到它。焦点移动可选飞框、顺序淡入淡出、交叉淡化或无动画。
 
 ## 效果预览
 
@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 ```kotlin
 // 模块的 build.gradle.kts
 dependencies {
-    implementation("com.github.learn-s-wood:FocusIndicator:1.4.0-alpha4")
+    implementation("com.github.learn-s-wood:FocusIndicator:1.4.0-alpha5")
 }
 ```
 
@@ -90,18 +90,18 @@ dependencyResolutionManagement {
 ```groovy
 // 模块的 build.gradle
 dependencies {
-    implementation 'com.github.learn-s-wood:FocusIndicator:1.4.0-alpha4'
+    implementation 'com.github.learn-s-wood:FocusIndicator:1.4.0-alpha5'
 }
 ```
 
 Gradle 6.7 及更早没有 `dependencyResolutionManagement`，把 `maven { url 'https://jitpack.io' }` 写进根 `build.gradle` 的 `allprojects { repositories { } }` 即可。
 
-版本号要与 GitHub 上的 tag 完全一致，当前最新 `1.4.0-alpha4`（预发布，最近的稳定版是 `1.3.0`），不带 `v` 前缀，可用版本见 [CHANGELOG.md](CHANGELOG.md)。
+版本号要与 GitHub 上的 tag 完全一致，当前最新 `1.4.0-alpha5`（预发布，最近的稳定版是 `1.3.0`），不带 `v` 前缀，可用版本见 [CHANGELOG.md](CHANGELOG.md)。
 
 需要滚动列表「焦点不动、列表动」编排时，再加可选伴生库（多模块坐标，用法见第 8 节）：
 
 ```kotlin
-implementation("com.github.learn-s-wood.FocusIndicator:focusindicator-follow:1.4.0-alpha4")
+implementation("com.github.learn-s-wood.FocusIndicator:focusindicator-follow:1.4.0-alpha5")
 ```
 
 混淆零配置：保留规则随 AAR 的 consumer rules 自动生效，使用方无需手动 keep。
@@ -264,9 +264,9 @@ grid.front()
 
 ### 7. 手动校正与接管（可选）
 
-焦点一变框就自己飞，平时不用管。但内置的贴合窗口只跟着一次飞行跑 700ms，之后就停止重采位置，两种情况需要自己补：
+焦点一变框就自己飞，平时不用管。内置的贴合窗口只跟着一次飞行跑 700ms；窗口结束后焦点项自己重新 layout（尺寸或相对父级的位置变了）会自动贴上，不用管。
 
-焦点没变、位置变了（列表滚动、item 展开收起、转屏重排）。这时框停在旧位置，需要在变化后调一次 `snapTo()`：
+焦点没变、父级移动把 item 带走（列表滚动、转屏重排等 item 自身没有重新 layout）时，框停在旧位置，需要在变化后调一次 `snapTo()`：
 
 ```kotlin
 recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -525,6 +525,23 @@ overlay.attach(findViewById(R.id.fiHost))
 <TextView android:tag="fi:ignore|fi:style=card" />
 ```
 
+### 焦点移动动效
+
+`FocusIndicatorOverlay` 默认是飞框滑行。`setTransition()` 可换观感，常量都在 `FocusIndicatorOverlay` 上：
+
+| 常量 | 效果 |
+| --- | --- |
+| `TRANSITION_FLY` | 框从旧位置滑到新位置（默认） |
+| `TRANSITION_FADE` | 旧框原地淡出，淡完在新位置淡入 |
+| `TRANSITION_CROSS_FADE` | 旧框淡出与新框淡入同时进行 |
+| `TRANSITION_NONE` | 无动画，直接落到新位置 |
+
+```kotlin
+overlay.setTransition(FocusIndicatorOverlay.TRANSITION_CROSS_FADE)
+```
+
+淡入淡出时长由 `setFadeDuration(inMs, outMs)` 控制，默认 180 / 140ms。`TRANSITION_NONE` 下显示、隐藏和移动都按瞬时处理，不受这两个时长影响。参数用 `@IntDef` 的 `TransitionMode` 限定。
+
 ### 两个方案怎么选
 
 | | `FocusIndicatorLayout` | `FocusIndicatorOverlay` |
@@ -535,6 +552,7 @@ overlay.attach(findViewById(R.id.fiHost))
 | 容器 `clipChildren` | 必须 `false`，否则外扩描边被裁 | 区域容器随意 |
 | 样式声明 | 代码注册，`behind(view)` / `front(view)` 按 item 覆盖 | 代码注册，tag 就近解析，item 自己写 tag 等于这一项单独一套 |
 | 焦点移出控制 | `setFocusOut` / `setFocusTarget` | 不提供 |
+| 焦点移动动效 | 飞框 | 飞框 / 顺序淡入淡出 / 交叉淡化 / 无动画 |
 | 渐变、放大贴合、淡入淡出 | 都有 | 都有 |
 
 一句话：区域多、层级深、跨区域要连续飞行，用 overlay；只有一两块区域，或者要用焦点边界那套开关，用容器。
@@ -625,6 +643,7 @@ view.clear()                                              // 收起
 | `defaultStyle()` | 没写 tag 的区域用这套 |
 | `setDuration(ms)` | 飞框动画时长，默认 220ms |
 | `setFadeDuration(fadeInMs, fadeOutMs)` | 显示/隐藏淡入淡出，默认 180 / 140ms，传 `0` 关闭 |
+| `setTransition(mode)` | 焦点移动动效，取值见 [焦点移动动效](#焦点移动动效)，默认 `TRANSITION_FLY` |
 | `setAutoFollow(boolean)` | 关闭自动跟随，改为自行调用 `followTo()` / `snapTo()` / `followToOffset()`；关掉时会把当前框收起 |
 | `setTrackTargetLayout(boolean)` | 是否逐帧重采目标外形，默认 `true` |
 | `followTo(view)` | 飞到指定 View，走完整动画 |
@@ -667,17 +686,19 @@ tag 常量：`FocusIndicatorOverlay.TAG_STYLE_PREFIX`（`fi:style=`）、`TAG_IG
 
 Overlay 页的三块区域都套在 `clipChildren="true"` 的紧凑容器里，用来对照外扩描边不被裁。卡片区第二项自己在 tag 里改成 tab 样式，第三项写 `fi:ignore` 豁免，网格区整块不写 tag 走默认样式。
 
+两个 Overlay 页顶部按钮可切换动效、慢速淡入淡出和快捷跳转。
+
 Overlay + 列表页同时验证两种接入：上半段是属性声明的竖向网格（`fiFollowAxis=auto`），下半段是竖向货架 × 横向列表的嵌套（内外两层各自声明轴向），焦点落到哪条货架就由那条负责安置，外层不被牵连。
 
 ## 环境
 
-- 库：`minSdk 17` / `compileSdk 33` / Kotlin 1.8.10 / AGP 8.1.3，仅依赖 Kotlin 标准库
+- 库：`minSdk 17` / `compileSdk 33` / Kotlin 1.8.10 / AGP 8.1.3，仅依赖 Kotlin 标准库（构建期 `compileOnly` 引用 `androidx.annotation` 的 `@IntDef`，不随包发布）
 - 伴生库：同核心库配置，另依赖 `androidx.recyclerview:recyclerview:1.2.1`（api 传递）
 - Demo 额外引入了 `androidx.core:core:1.5.0`、`androidx.recyclerview:1.2.1`、`androidx.fragment:fragment-ktx:1.3.6`（`minSdk` 均与 17 匹配），库本体不依赖 AndroidX
 
 ## 版本记录
 
-最新版本：`1.4.0-alpha4`（预发布），核心库与伴生库同号。变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+最新版本：`1.4.0-alpha5`（预发布），核心库与伴生库同号。变更历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## License
 

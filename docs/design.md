@@ -60,6 +60,24 @@ matrix 已折算过的外扩再加一遍，框整体往左上偏 `(scale - 1) * 
 并用 `flyingToIgnored` 标记；飞行被打断（焦点跳到别处）时，`hideIndicator()` 不能再拿中间点
 覆盖它。
 
+## 焦点移动动效
+
+`FocusIndicatorOverlay` 的焦点移动有四种观感，默认仍是 1.4.0-alpha4 的飞框滑行（`TRANSITION_FLY`）。
+
+- `TRANSITION_FADE`：旧框原地淡出，落位后再淡入，适合只想换个焦点样式、不想让框横穿页面的场景。
+- `TRANSITION_CROSS_FADE`：旧框留在原处淡出，新框在新位置同时淡入；跨样式组切换时旧框必须在新样式选中前快照，否则旧框会拿到新样式。
+- `TRANSITION_NONE`：直接落位，显隐和移动都按 0 时长处理，避免向豁免项移动时又按 `fadeOutDuration` 拖出一段淡出。
+
+旧框绘制层只在交叉淡化真要有旧框可画时按层创建：旧框只有底层就只建底层，只有顶层就只建顶层，不常驻一对空层。离开交叉淡化或页面拆卸时整组拆掉，下次用再建。新建绘制层继承当前 `contentAlpha`，否则交叉淡化中首次创建的新层会直接以不透明出现。
+
+对外用 Int 常量配 `@IntDef`（`TransitionMode`），注解依赖走 `compileOnly`，不进入 POM。
+
+## 空闲时的目标尺寸变化
+
+`startSettle()` 起的逐帧贴合连续两帧稳定或满 700ms 就退出，避免长期占用每帧回调。焦点项在窗口结束后自己重新 layout（典型是按钮文案变长导致宽度变化）不会再触发贴合，所以在 `currentTarget` 上挂 layout 监听，空闲时只重测一次并重绘。
+
+监听在三种动画运行期间直接跳过，避免和飞框插值、淡入淡出抢当前矩形。`setCurrentTarget()` 统一管注册与摘除，切换目标、隐藏、detach 都会清掉。`followToOffset()` 的目标仍经 `pinToFixedCenter()` 保持中心不动，只更新尺寸。父级移动而目标自身没有重新 layout 的情况监听收不到，仍按 README 第 7 节用 `snapTo()` 校正。
+
 ## 光晕
 
 不用 `setShadowLayer` / `BlurMaskFilter`：API 19 的老机器上它们会退化成软件绘制。

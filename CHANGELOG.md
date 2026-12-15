@@ -6,6 +6,14 @@
 implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 ```
 
+## 1.4.0-alpha5 — 2026-12-15
+
+### 新增
+
+- `FocusIndicatorOverlay.setTransition(mode)`：焦点移动可选四种动效，常量在 `FocusIndicatorOverlay` 上，参数用 `@IntDef` 的 `TransitionMode` 限定。
+- `TRANSITION_FLY` 飞框滑行（默认）、`TRANSITION_FADE` 旧框原地淡出后在新位置淡入、`TRANSITION_CROSS_FADE` 旧框淡出与新框淡入同时进行、`TRANSITION_NONE` 无动画直接落位。
+- 焦点项自身尺寸或相对父级的位置变化后，空闲时框自动跟上，不用再手动 `snapTo()`。
+
 ## 1.4.0-alpha4 — 2026-12-15
 
 ### 新增
