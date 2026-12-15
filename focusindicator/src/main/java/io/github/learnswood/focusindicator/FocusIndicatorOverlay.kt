@@ -195,6 +195,31 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         onFocusChanged(newFocus)
     }
 
+    /** 焦点项自身尺寸或位置变了，空闲时直接把框贴过去 */
+    private val targetLayoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        if (v === currentTarget && visible && trackTargetLayout &&
+            animator?.isRunning != true && fadeAnimator?.isRunning != true &&
+            crossFadeAnimator?.isRunning != true && v.width > 0 && v.height > 0
+        ) {
+            measureRect(v, settleRect)
+            pinToFixedCenter(settleRect)
+            if (!isNear(settleRect, currentRect)) {
+                settleStableFrames = 0
+                currentRect.set(settleRect)
+                drawLayers()
+            }
+        }
+    }
+
+    private fun setCurrentTarget(target: View?) {
+        if (currentTarget === target) {
+            return
+        }
+        currentTarget?.removeOnLayoutChangeListener(targetLayoutListener)
+        currentTarget = target
+        target?.addOnLayoutChangeListener(targetLayoutListener)
+    }
+
     init {
         // 绘制层要画到 item 之外，不能被自己裁掉
         clipChildren = false
@@ -338,7 +363,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         }
         measureRect(target, fromRect)
         currentRect.set(fromRect)
-        currentTarget = target
+        setCurrentTarget(target)
         targetFixed = false
         flyingToIgnored = false
         visible = true
@@ -382,7 +407,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             hideIndicator()
             return
         }
-        currentTarget = target
+        setCurrentTarget(target)
         targetFixed = false
         flyingToIgnored = false
 
@@ -453,7 +478,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         toRect.offset(dx, dy)
         fixedCenterX = toRect.centerX()
         fixedCenterY = toRect.centerY()
-        currentTarget = target
+        setCurrentTarget(target)
         targetFixed = true
         flyingToIgnored = false
 
@@ -576,7 +601,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
         cancelAnimator()
         releaseOldLayers()
         visible = false
-        currentTarget = null
+        setCurrentTarget(null)
         targetFixed = false
         flyingToIgnored = false
         // 缓存里挂着最后一帧的目标 View，长持有 overlay 时别把它一起留住
@@ -954,7 +979,7 @@ class FocusIndicatorOverlay @JvmOverloads constructor(
             rememberLocation(currentRect)
         }
         flyingToIgnored = false
-        currentTarget = null
+        setCurrentTarget(null)
         targetFixed = false
         fadeOut()
     }
