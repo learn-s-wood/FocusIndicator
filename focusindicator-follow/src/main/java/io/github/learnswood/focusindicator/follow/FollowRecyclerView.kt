@@ -71,6 +71,18 @@ open class FollowRecyclerView @JvmOverloads constructor(
         }
     }
 
+    /** 待对齐的位置，不同焦点，NO_POSITION 表示没有 */
+    private var pendingAlign = RecyclerView.NO_POSITION
+
+    /** 等滚动停稳后把待对齐的 item 交给 ListAligner 安置 */
+    private val alignWatcher = object : OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                settleAlign()
+            }
+        }
+    }
+
     /** 上屏时 overlay 还没挂上：下一帧布局完再找一次 */
     private val registerRetry = object : ViewTreeObserver.OnPreDrawListener {
         override fun onPreDraw(): Boolean {
@@ -120,6 +132,28 @@ open class FollowRecyclerView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * 只把指定位置滚到 ListAligner 的对齐位，不抢焦点。
+     * 目标 item 没挂出来先用 smoothScrollToPosition 滚到它，停稳后再交给 aligner 对位；
+     * 焦点留在这条列表里时，停稳后控制器可能按旧焦点项补安置把它拉回去
+     */
+    open fun scrollToAlignedPosition(position: Int) {
+        post {
+            val count = adapter?.itemCount ?: 0
+            if (position !in 0 until count) return@post
+            val item = findViewHolderForAdapterPosition(position)?.itemView
+            if (item != null) {
+                val aligner = aligner()
+                if (aligner == null) smoothScrollToPosition(position) else aligner.align(this, item)
+                return@post
+            }
+            pendingAlign = position
+            removeOnScrollListener(alignWatcher)
+            addOnScrollListener(alignWatcher)
+            smoothScrollToPosition(position)
+        }
+    }
+
     /** 当前选中位置：待选中滚动没停稳时先报目标位置，否则按焦点所在 item 反查；没有焦点返回 NO_POSITION */
     open fun getSelectedPosition(): Int {
         if (pendingSelect != RecyclerView.NO_POSITION) {
@@ -137,6 +171,16 @@ open class FollowRecyclerView @JvmOverloads constructor(
         pendingSelect = RecyclerView.NO_POSITION
         removeOnScrollListener(selectWatcher)
         findViewHolderForAdapterPosition(position)?.itemView?.let(::focusItem)
+    }
+
+    /** 滚动停稳，item 已挂出来就交给 aligner 对位 */
+    private fun settleAlign() {
+        if (pendingAlign == RecyclerView.NO_POSITION) return
+        val position = pendingAlign
+        pendingAlign = RecyclerView.NO_POSITION
+        removeOnScrollListener(alignWatcher)
+        val item = findViewHolderForAdapterPosition(position)?.itemView ?: return
+        aligner()?.align(this, item)
     }
 
     /** 触摸模式下普通 requestFocus 会被拒，退一步用 requestFocusFromTouch 顺带退出触摸模式 */
@@ -163,6 +207,8 @@ open class FollowRecyclerView @JvmOverloads constructor(
         cancelRetry()
         pendingSelect = RecyclerView.NO_POSITION
         removeOnScrollListener(selectWatcher)
+        pendingAlign = RecyclerView.NO_POSITION
+        removeOnScrollListener(alignWatcher)
         unbind()
         super.onDetachedFromWindow()
     }

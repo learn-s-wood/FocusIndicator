@@ -6,6 +6,12 @@
 implementation("com.github.learn-s-wood:FocusIndicator:<tag>")
 ```
 
+## 1.4.0-alpha4 — 2026-12-15
+
+### 新增
+
+- `FollowRecyclerView.scrollToAlignedPosition(position)`：只把指定位置滚到 `ListAligner` 的对齐位，不发焦点。
+
 ## 1.4.0-alpha3 — 2026-12-15
 
 ### 新增
