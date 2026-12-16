@@ -692,7 +692,7 @@ Overlay + 列表页同时验证两种接入：上半段是属性声明的竖向�
 
 ## 环境
 
-- 库：`minSdk 17` / `compileSdk 33` / Kotlin 1.8.10 / AGP 8.1.3，仅依赖 Kotlin 标准库（构建期 `compileOnly` 引用 `androidx.annotation` 的 `@IntDef`，不随包发布）
+- 库：`minSdk 17` / `compileSdk 33` / Kotlin 1.8.10 / AGP 8.0.2，仅依赖 Kotlin 标准库（构建期 `compileOnly` 引用 `androidx.annotation` 的 `@IntDef`，不随包发布）
 - 伴生库：同核心库配置，另依赖 `androidx.recyclerview:recyclerview:1.2.1`（api 传递）
 - Demo 额外引入了 `androidx.core:core:1.5.0`、`androidx.recyclerview:1.2.1`、`androidx.fragment:fragment-ktx:1.3.6`（`minSdk` 均与 17 匹配），库本体不依赖 AndroidX
 

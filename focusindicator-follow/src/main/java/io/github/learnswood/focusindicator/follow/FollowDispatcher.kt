@@ -59,7 +59,10 @@ internal class FollowDispatcher private constructor(
         val target = controller() ?: return
         lists.add(list)
         target.addList(list)
-        // 控制器一接管就收起了框；焦点可能已经在列表里，排到布局之后再补画一次
+        // 控制器一接管就收起了框；焦点可能已经在列表里，排到布局之后再补画一次。
+        // 注意：若此刻焦点刚在别处变化过（如切 tab 新建页面，焦点停在 tab 条上），
+        // 这次 refresh 会和全局焦点回调排的 follow 落到同一帧；由控制器按 followedFocus 去重，
+        // 避免重复跟随覆盖 CROSS_FADE/FADE 的旧框快照导致闪烁
         list.post {
             if (lists.any { it === list }) {
                 controller?.refresh()

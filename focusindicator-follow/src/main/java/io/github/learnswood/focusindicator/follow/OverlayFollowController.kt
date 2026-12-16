@@ -57,6 +57,18 @@ class OverlayFollowController(
     /** 下一帧要跟随的焦点项；全局焦点分发里只记目标，跟随排到 post 里执行 */
     private var pendingFocus: View? = null
 
+    /**
+     * 本次焦点变化里已经跟随过的目标：挡住列表上屏补画（refresh）把同一次焦点变化再跟一遍。
+     *
+     * 同一帧里可能出现两次跟随：全局焦点分发的 followFocusRunnable 跟一次，新上屏列表
+     * 登记时 FollowDispatcher.register 排的 refresh 又跟一次（首次切 tab 新建 Fragment，
+     * 其列表 attach 时焦点已落在 tab 条上）。第二次 followToOffset 会再次拍旧框快照，
+     * 此时 currentRect 已是新位置、contentAlpha 已是 0，旧框会被覆盖掉，CROSS_FADE/FADE
+     * 观感就是旧框瞬灭、新框从 0 淡入的闪烁（FLY 不改 alpha 所以看不出）。
+     * onGlobalFocusChanged / detach 时清空，下一次焦点变化照常跟随一次
+     */
+    private var followedFocus: View? = null
+
     /** 焦点跟随延到下一帧：全局焦点分发是同步回调链，各处的 hide/接力写档也在其中同步完成，
      *  post 里再跟随读到的接力点必然是本次的 */
     private val followFocusRunnable = Runnable {
@@ -108,6 +120,8 @@ class OverlayFollowController(
      *
      * 接管时自动跟随已关掉，而 overlay 自己的 `requestSnap()` 在手动模式里是空操作；
      * 焦点比列表先到位（页面恢复、列表后上屏）时框会一直不出现，这里补上。
+     * 同一次焦点变化已经跟过的目标直接跳过（见 followedFocus），不会在列表上屏补画时
+     * 重复跟随；重复跟随会覆盖 CROSS_FADE/FADE 刚拍下的旧框，导致旧框瞬灭、新框淡入。
      * 只在 attach 之后有效：没挂上窗口时量不到坐标，硬画会跑到左上角
      */
     fun refresh() {
@@ -133,6 +147,7 @@ class OverlayFollowController(
         alignAttempts = 0
         predicted = null
         pendingFocus = null
+        followedFocus = null // 控制器退场后清空，重新接管时从头开始
         overlay.setTrackTargetLayout(true)
     }
 
@@ -140,6 +155,7 @@ class OverlayFollowController(
         aligning = null
         alignAttempts = 0
         predicted = null
+        followedFocus = null // 新的焦点变化，重新允许跟随一次
         if (newFocus == null) {
             // 触摸模式下焦点会被清空。接管期间 overlay 自己的自动跟随是关的，
             // 这里不收起框，它会一直留在原地
@@ -162,6 +178,12 @@ class OverlayFollowController(
      * 框会先按滚动前的几何冲过头，等外层列表自己滚上去再被拉回来
      */
     private fun followTo(newFocus: View) {
+        // 同一次焦点变化里已经跟过这个目标（比如新页面列表上屏后的 refresh 补画），不再重复跟随。
+        // 重复跟随会再次拍旧框快照：此时 currentRect 已跟到新位置、contentAlpha=0，旧框被覆盖，
+        // CROSS_FADE/FADE 观感就是旧框瞬灭、新框从 0 淡入；FLY 不动 alpha，所以之前看不出闪
+        if (newFocus === followedFocus) {
+            return
+        }
         val layers = chainOf(newFocus)
         if (layers.isEmpty()) {
             // 焦点提到列表层上了：触摸滑动进 touch mode 时 clearChildFocus 会把焦点
@@ -176,15 +198,30 @@ class OverlayFollowController(
             // 焦点在没登记的 RecyclerView 里也走这里：那条列表不参与滚动跟随，
             // 框按普通跟随走，滚动中的位移由 overlay 自己的逐帧贴合兜住
             overlay.followTo(newFocus)
+            markFollowed(newFocus)
             return
         }
         val shift = shiftOf(layers)
         overlay.followToOffset(newFocus, shift.dx.toFloat(), shift.dy.toFloat())
+        markFollowed(newFocus)
         predicted = predictedCenterOf(newFocus, shift.dx, shift.dy)
         // 普通列表的安置滚动在这里驱动；自安置列表 align 是空操作，滚动由列表自己发起
         layers.forEach { it.aligner.align(it.list, it.item) }
         // 焦点刚变时列表可能还没开始滚，排到下一帧确认一次
         overlay.post(::alignIfIdle)
+    }
+
+    /**
+     * 记下已跟随的目标，同一次焦点变化里后续的 refresh 直接跳过。
+     * 目标还没上屏量不出尺寸时不记账：这时 overlay 会忽略本次跟随，
+     * 之后列表/overlay 补画 refresh 仍要能重试。
+     * 首次切 tab 时新列表 attach 登记触发的 refresh 正好被挡住；
+     * 页面恢复、目标延迟布局时未上屏不记账，保证 refresh 仍能补画上框
+     */
+    private fun markFollowed(target: View) {
+        if (target.isShown && target.width > 0 && target.height > 0) {
+            followedFocus = target
+        }
     }
 
     override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
